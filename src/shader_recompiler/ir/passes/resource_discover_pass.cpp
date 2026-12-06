@@ -3,6 +3,7 @@
 
 #include <unordered_set>
 #include "common/assert.h"
+#include "shader_recompiler/ir/ir_emitter.h"
 #include "shader_recompiler/ir/passes/ir_passes.h"
 #include "shader_recompiler/ir/passes/resource_pass.h"
 #include "shader_recompiler/ir/program.h"
@@ -349,9 +350,138 @@ void MarkReadConstBufferSharpSources(const SharpReference& sharp) {
     }
 }
 
+// Matches a sharp dword picked per lane from two candidates:
+//   BitCastU32F32(SelectF32(c, BitCastF32U32(a), BitCastF32U32(b))) or SelectU32(c, a, b),
+// optionally behind ReadFirstLane. Both candidates must be valid sharp dwords.
+static bool MatchSelectedSharpDword(const IR::Value& dword, IR::Value& cond, IR::Value& a,
+                                    IR::Value& b) {
+    IR::Inst* inst = dword.TryInst();
+    if (inst && inst->GetOpcode() == IR::Opcode::ReadFirstLane) {
+        inst = inst->Arg(0).TryInst();
+    }
+    if (!inst) {
+        return false;
+    }
+    const auto is_valid = [](const IR::Value& value) {
+        const IR::Inst* source = value.TryInst();
+        return value.IsImmediate() || (source && IsSharpSource(source));
+    };
+    if (inst->GetOpcode() == IR::Opcode::SelectU32) {
+        cond = inst->Arg(0);
+        a = inst->Arg(1);
+        b = inst->Arg(2);
+        return is_valid(a) && is_valid(b);
+    }
+    if (inst->GetOpcode() != IR::Opcode::BitCastU32F32) {
+        return false;
+    }
+    IR::Inst* select = inst->Arg(0).TryInst();
+    if (!select || select->GetOpcode() != IR::Opcode::SelectF32) {
+        return false;
+    }
+    const auto unwrap = [](const IR::Value& value, IR::Value& out) {
+        IR::Inst* cast = value.TryInst();
+        if (!cast || cast->GetOpcode() != IR::Opcode::BitCastF32U32) {
+            return false;
+        }
+        out = cast->Arg(0);
+        return true;
+    };
+    cond = select->Arg(0);
+    return unwrap(select->Arg(1), a) && unwrap(select->Arg(2), b) && is_valid(a) &&
+           is_valid(b);
+}
+
+void DiscoverBufferSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList& resources);
+
+// A V# whose every dword is a per-lane select between the dwords of two V#s with the same
+// condition (waterfall loops over a per-lane descriptor). Clone the access once per candidate,
+// each with its own binding, and pick the result per lane. Returns true if the access was split.
+static bool SplitSelectedBufferSharp(IR::Block& block, IR::Inst& inst, IR::Inst* handle,
+                                     ResourceDiscoveryList& resources) {
+    if (handle->GetOpcode() != IR::Opcode::CompositeConstructU32x2 &&
+        handle->GetOpcode() != IR::Opcode::CompositeConstructU32x3 &&
+        handle->GetOpcode() != IR::Opcode::CompositeConstructU32x4) {
+        return false;
+    }
+    const size_t num_dwords = handle->NumArgs();
+    IR::Value cond;
+    std::array<IR::Value, 4> dwords_a{};
+    std::array<IR::Value, 4> dwords_b{};
+    for (size_t i = 0; i < num_dwords; ++i) {
+        IR::Value dword_cond;
+        if (!MatchSelectedSharpDword(handle->Arg(i), dword_cond, dwords_a[i], dwords_b[i])) {
+            return false;
+        }
+        if (i == 0) {
+            cond = dword_cond;
+        } else if (!(cond == dword_cond)) {
+            return false;
+        }
+    }
+    ASSERT_MSG(!IsBufferStore(inst), "Per-lane selected V# is unsupported for {}",
+               inst.GetOpcode());
+
+    const IR::Type type = inst.Type();
+    size_t num_components = 1;
+    switch (type) {
+    case IR::Type::U32:
+    case IR::Type::F32:
+    case IR::Type::U64:
+        break;
+    case IR::Type::U32x2:
+    case IR::Type::F32x2:
+        num_components = 2;
+        break;
+    case IR::Type::U32x3:
+    case IR::Type::F32x3:
+        num_components = 3;
+        break;
+    case IR::Type::U32x4:
+    case IR::Type::F32x4:
+        num_components = 4;
+        break;
+    default:
+        UNREACHABLE_MSG("Per-lane selected V# is unsupported for {} result {}", inst.GetOpcode(),
+                        type);
+    }
+
+    const auto insert_point = IR::Block::InstructionList::s_iterator_to(inst);
+    IR::IREmitter ir{block, insert_point};
+    const IR::Value handle_a = ir.CompositeConstruct(std::span{dwords_a.data(), num_dwords});
+    const IR::Value handle_b = ir.CompositeConstruct(std::span{dwords_b.data(), num_dwords});
+    IR::Inst* clone_a = &*block.PrependNewInst(insert_point, inst);
+    clone_a->SetArg(0, handle_a);
+    IR::Inst* clone_b = &*block.PrependNewInst(insert_point, inst);
+    clone_b->SetArg(0, handle_b);
+
+    const IR::U1 condition{cond};
+    const IR::Value result_a{clone_a};
+    const IR::Value result_b{clone_b};
+    IR::Value result;
+    if (num_components == 1) {
+        result = ir.Select(condition, result_a, result_b);
+    } else {
+        std::array<IR::Value, 4> components{};
+        for (size_t i = 0; i < num_components; ++i) {
+            components[i] = ir.Select(condition, ir.CompositeExtract(result_a, i),
+                                      ir.CompositeExtract(result_b, i));
+        }
+        result = ir.CompositeConstruct(std::span{components.data(), num_components});
+    }
+    inst.ReplaceUsesWith(result);
+
+    DiscoverBufferSharp(block, *clone_a, resources);
+    DiscoverBufferSharp(block, *clone_b, resources);
+    return true;
+}
+
 void DiscoverBufferSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList& resources) {
     IR::Inst* handle = inst.Arg(0).Inst();
     ResolvePhiSharpDwords(handle);
+    if (SplitSelectedBufferSharp(block, inst, handle, resources)) {
+        return;
+    }
     auto& resource = resources.emplace_back(&inst);
     auto& vsharp = resource.sharps[0];
 
