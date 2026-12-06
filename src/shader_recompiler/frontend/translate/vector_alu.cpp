@@ -440,6 +440,18 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_FMA_F32(inst);
     case Opcode::V_FMA_F64:
         return V_FMA_F64(inst);
+    case Opcode::V_DIV_SCALE_F32:
+        return V_DIV_SCALE_F32(inst);
+    case Opcode::V_DIV_SCALE_F64:
+        return V_DIV_SCALE_F64(inst);
+    case Opcode::V_DIV_FMAS_F32:
+        return V_DIV_FMAS_F32(inst);
+    case Opcode::V_DIV_FMAS_F64:
+        return V_DIV_FMAS_F64(inst);
+    case Opcode::V_DIV_FIXUP_F32:
+        return V_DIV_FIXUP_F32(inst);
+    case Opcode::V_DIV_FIXUP_F64:
+        return V_DIV_FIXUP_F64(inst);
     case Opcode::V_MIN3_F32:
         return V_MIN3_F32(inst);
     case Opcode::V_MIN3_I32:
@@ -1464,6 +1476,63 @@ void Translator::V_FMA_F64(const GcnInst& inst) {
     const IR::F64 src1{GetSrc64<IR::F64>(inst.src[1])};
     const IR::F64 src2{GetSrc64<IR::F64>(inst.src[2])};
     SetDst64(inst.dst[0], ir.FPFma(src0, src1, src2));
+}
+
+// Division sequence (div_scale, rcp, fma refinement, div_fmas, div_fixup).
+// Operands are never pre-scaled: div_scale passes src0 through and reports no scaling in VCC,
+// so div_fmas is a plain fma and div_fixup only has to handle the special cases.
+void Translator::V_DIV_SCALE_F32(const GcnInst& inst) {
+    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
+    SetDst(inst.dst[0], src0);
+    SetCarryOut(inst, ir.Imm1(false));
+}
+
+void Translator::V_DIV_SCALE_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    SetDst64(inst.dst[0], src0);
+    SetCarryOut(inst, ir.Imm1(false));
+}
+
+void Translator::V_DIV_FMAS_F32(const GcnInst& inst) {
+    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
+    const IR::F32 src1{GetSrc<IR::F32>(inst.src[1])};
+    const IR::F32 src2{GetSrc<IR::F32>(inst.src[2])};
+    SetDst(inst.dst[0], ir.FPFma(src0, src1, src2));
+}
+
+void Translator::V_DIV_FMAS_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    const IR::F64 src1{GetSrc64<IR::F64>(inst.src[1])};
+    const IR::F64 src2{GetSrc64<IR::F64>(inst.src[2])};
+    SetDst64(inst.dst[0], ir.FPFma(src0, src1, src2));
+}
+
+void Translator::V_DIV_FIXUP_F32(const GcnInst& inst) {
+    // src0 = quotient, src1 = denominator, src2 = numerator
+    const IR::F32 quotient{GetSrc<IR::F32>(inst.src[0])};
+    const IR::F32 den{GetSrc<IR::F32>(inst.src[1])};
+    const IR::F32 num{GetSrc<IR::F32>(inst.src[2])};
+    // Special cases (NaN, infinity, zero denominator) follow IEEE division.
+    const IR::U1 special{ir.LogicalOr(
+        ir.LogicalOr(ir.FPIsNan(den), ir.FPIsNan(num)),
+        ir.LogicalOr(ir.LogicalOr(ir.FPIsInf(den), ir.FPIsInf(num)),
+                     ir.FPEqual(den, ir.Imm32(0.0f))))};
+    const IR::F32 result{ir.Select(special, ir.FPDiv(num, den), quotient)};
+    SetDst(inst.dst[0], result);
+}
+
+void Translator::V_DIV_FIXUP_F64(const GcnInst& inst) {
+    // src0 = quotient, src1 = denominator, src2 = numerator
+    const IR::F64 quotient{GetSrc64<IR::F64>(inst.src[0])};
+    const IR::F64 den{GetSrc64<IR::F64>(inst.src[1])};
+    const IR::F64 num{GetSrc64<IR::F64>(inst.src[2])};
+    // Special cases (NaN, infinity, zero denominator) follow IEEE division.
+    const IR::U1 special{ir.LogicalOr(
+        ir.LogicalOr(ir.FPIsNan(den), ir.FPIsNan(num)),
+        ir.LogicalOr(ir.LogicalOr(ir.FPIsInf(den), ir.FPIsInf(num)),
+                     ir.FPEqual(den, ir.Imm64(0.0))))};
+    const IR::F64 result{ir.Select(special, ir.FPDiv(num, den), quotient)};
+    SetDst64(inst.dst[0], result);
 }
 
 void Translator::V_MIN3_F32(const GcnInst& inst) {

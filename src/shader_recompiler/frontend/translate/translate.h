@@ -271,6 +271,12 @@ public:
     void V_BFI_B32(const GcnInst& inst);
     void V_FMA_F32(const GcnInst& inst);
     void V_FMA_F64(const GcnInst& inst);
+    void V_DIV_SCALE_F32(const GcnInst& inst);
+    void V_DIV_SCALE_F64(const GcnInst& inst);
+    void V_DIV_FMAS_F32(const GcnInst& inst);
+    void V_DIV_FMAS_F64(const GcnInst& inst);
+    void V_DIV_FIXUP_F32(const GcnInst& inst);
+    void V_DIV_FIXUP_F64(const GcnInst& inst);
     void V_MIN3_F32(const GcnInst& inst);
     void V_MIN3_U32(bool is_signed, const GcnInst& inst);
     void V_MAX3_F32(const GcnInst& inst);
