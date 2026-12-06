@@ -279,6 +279,7 @@ public:
     void V_MED3_U32(bool is_signed, const GcnInst& inst);
     void V_SAD(const GcnInst& inst);
     void V_SAD_U32(const GcnInst& inst);
+    void V_SAD_PACKED(u32 width, bool hi, const GcnInst& inst);
     void V_CVT_PK_U16_U32(const GcnInst& inst);
     void V_CVT_PK_I16_I32(const GcnInst& inst);
     void V_CVT_PK_U8_F32(const GcnInst& inst);

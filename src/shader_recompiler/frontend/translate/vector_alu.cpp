@@ -458,6 +458,12 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_MED3_U32(true, inst);
     case Opcode::V_MED3_U32:
         return V_MED3_U32(false, inst);
+    case Opcode::V_SAD_U8:
+        return V_SAD_PACKED(8, false, inst);
+    case Opcode::V_SAD_HI_U8:
+        return V_SAD_PACKED(8, true, inst);
+    case Opcode::V_SAD_U16:
+        return V_SAD_PACKED(16, false, inst);
     case Opcode::V_SAD_U32:
         return V_SAD_U32(inst);
     case Opcode::V_CVT_PK_U16_U32:
@@ -1536,6 +1542,24 @@ void Translator::V_SAD_U32(const GcnInst& inst) {
         result = ir.ISub(max, min);
     }
     SetDst(inst.dst[0], ir.IAdd(result, src2));
+}
+
+void Translator::V_SAD_PACKED(u32 width, bool hi, const GcnInst& inst) {
+    // Sum of absolute differences of the unsigned 8-bit (or 16-bit) lanes of src0 and src1, plus
+    // src2. V_SAD_HI_U8 shifts the byte sum left by 16 before adding src2.
+    const IR::U32 src0{GetSrc(inst.src[0])};
+    const IR::U32 src1{GetSrc(inst.src[1])};
+    const IR::U32 count{ir.Imm32(width)};
+    IR::U32 sum{ir.Imm32(0U)};
+    for (u32 offset = 0; offset < 32; offset += width) {
+        const IR::U32 a{ir.BitFieldExtract(src0, ir.Imm32(offset), count)};
+        const IR::U32 b{ir.BitFieldExtract(src1, ir.Imm32(offset), count)};
+        sum = ir.IAdd(sum, ir.ISub(ir.IMax(a, b, false), ir.IMin(a, b, false)));
+    }
+    if (hi) {
+        sum = ir.ShiftLeftLogical(sum, ir.Imm32(16));
+    }
+    SetDst(inst.dst[0], ir.IAdd(sum, GetSrc(inst.src[2])));
 }
 
 void Translator::V_CVT_PK_U16_U32(const GcnInst& inst) {
