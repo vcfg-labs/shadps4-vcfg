@@ -27,6 +27,7 @@
 #include "core/libraries/sysmodule/sysmodule_internal.h"
 #include "core/linker.h"
 #include "core/memory.h"
+#include "core/physhm.h"
 #include "core/tls.h"
 #include "ipc/ipc.h"
 
@@ -147,6 +148,7 @@ void Linker::Execute(const std::vector<std::string>& args) {
     }
 
     memory->SetupMemoryRegions(fmem_size, use_extended_mem1, use_extended_mem2);
+    Core::Physhm::StartCreator();
 
     main_thread.Run([this, module, &args, has_libcinternal](std::stop_token) {
         Common::SetCurrentThreadName("Game:Main");

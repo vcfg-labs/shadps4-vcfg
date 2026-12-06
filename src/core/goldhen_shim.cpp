@@ -4,14 +4,19 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <regex>
 #include <string>
+#include <utility>
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/singleton.h"
+#include "core/file_sys/devices/physhm_device.h"
+#include "core/file_sys/fs.h"
 #include "core/goldhen_shim.h"
 #include "core/linker.h"
+#include "core/physhm.h"
 
 #ifdef __linux__
 #include <csignal>
@@ -50,8 +55,13 @@ constexpr u32 GuestIpHighLimit = 0x5500;
 constexpr int SiCodeSeccomp = 1;
 
 constexpr u64 GoldHenSdkVersion = 0x100;
-constexpr u64 OrbisEnosys = 78;
+constexpr u64 OrbisEperm = 1;
+constexpr u64 OrbisEnoent = 2;
+constexpr u64 OrbisEfault = 14;
 constexpr u64 OrbisEinval = 22;
+constexpr u64 OrbisEnametoolong = 63;
+constexpr u64 OrbisOCreat = 0x200;
+constexpr size_t PhyshmNameMax = 256;
 
 enum SdkCmd : u64 {
     Version = 0,
@@ -190,6 +200,62 @@ std::pair<u64, bool> HandleSdkCmd(u64 cmd, void* data) {
     }
 }
 
+// Reads a NUL-terminated guest string. Guest code is trapped synchronously, so its memory is
+// mapped and no emulator lock is held here.
+bool ReadGuestName(u64 addr, std::string& out, u64& err) {
+    if (addr == 0) {
+        err = OrbisEfault;
+        return false;
+    }
+    const char* p = reinterpret_cast<const char*>(addr);
+    const size_t len = strnlen(p, PhyshmNameMax);
+    if (len == PhyshmNameMax) {
+        err = OrbisEnametoolong;
+        return false;
+    }
+    out.assign(p, len);
+    return true;
+}
+
+// physhm_open(name, flags, mode): opens a linked object as a new descriptor.
+std::pair<u64, bool> HandlePhyshmOpen(u64 name_addr, u64 flags, u64 mode) {
+    std::string name;
+    u64 err = 0;
+    if (!ReadGuestName(name_addr, name, err)) {
+        return {err, true};
+    }
+    if (flags & OrbisOCreat) {
+        LOG_INFO(Core, "GoldHEN: physhm_open {} flags {:#x}: create refused (EPERM)", name, flags);
+        return {OrbisEperm, true};
+    }
+    const auto object = Core::Physhm::Find(name);
+    if (!object) {
+        LOG_INFO(Core, "GoldHEN: physhm_open {} flags {:#x}: no such object (ENOENT)", name, flags);
+        return {OrbisEnoent, true};
+    }
+    auto* h = Common::Singleton<Core::FileSys::HandleTable>::Instance();
+    const int fd = h->CreateHandle();
+    auto* file = h->GetFile(fd);
+    file->type = Core::FileSys::FileType::Device;
+    file->m_guest_name = name;
+    file->device = std::make_shared<Core::Devices::PhyshmDevice>(object->phys_base, object->size);
+    file->is_opened = true;
+    LOG_INFO(Core, "GoldHEN: physhm_open {} flags {:#x} mode {:#o} -> fd {} ({:#x} bytes)", name,
+             flags, mode, fd, object->size);
+    return {static_cast<u64>(fd), false};
+}
+
+std::pair<u64, bool> HandlePhyshmUnlink(u64 name_addr) {
+    std::string name;
+    u64 err = 0;
+    if (!ReadGuestName(name_addr, name, err)) {
+        return {err, true};
+    }
+    const bool removed = Core::Physhm::Unlink(name);
+    LOG_INFO(Core, "GoldHEN: physhm_unlink {} -> {}", name, removed ? "removed" : "ENOENT");
+    return removed ? std::pair<u64, bool>{0, false} : std::pair<u64, bool>{OrbisEnoent, true};
+}
+
 } // Anonymous namespace
 
 void InstallSyscallFilter() {
@@ -257,9 +323,10 @@ bool HandleSigsys(void* siginfo, void* raw_context) {
         result = HandleSdkCmd(args[0], reinterpret_cast<void*>(args[1]));
         break;
     case SysPhyshmOpen:
+        result = HandlePhyshmOpen(args[0], args[1], args[2]);
+        break;
     case SysPhyshmUnlink:
-        LOG_INFO(Core, "GoldHEN: syscall {} unsupported (ENOSYS)", nr);
-        result = {OrbisEnosys, true};
+        result = HandlePhyshmUnlink(args[0]);
         break;
     default:
         return false;
