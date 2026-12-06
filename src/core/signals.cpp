@@ -7,6 +7,7 @@
 #include "common/decoder.h"
 #include "common/signal_context.h"
 #include "core/cpu_patches.h" // Windows static guest red-zone protection
+#include "core/goldhen_shim.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/threads/pthread.h"
@@ -292,6 +293,9 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     case SIGTRAP:
     case SIGABRT:
     case SIGSYS: {
+        if (sig == SIGSYS && Core::GoldHen::HandleSigsys(info, raw_context)) {
+            return;
+        }
         if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
             return;
         }

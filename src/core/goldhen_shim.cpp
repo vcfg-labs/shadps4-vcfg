@@ -1,10 +1,29 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <regex>
+#include <string>
 
+#include "common/elf_info.h"
+#include "common/logging/log.h"
+#include "common/singleton.h"
 #include "core/goldhen_shim.h"
+#include "core/linker.h"
+
+#ifdef __linux__
+#include <csignal>
+#include <cstddef>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+#endif
 
 namespace Core::GoldHen {
 
@@ -15,5 +34,248 @@ bool IsEnabled() {
     }();
     return enabled;
 }
+
+#ifdef __linux__
+
+namespace {
+
+// FreeBSD/Orbis syscall numbers the GoldHEN SDK and plugins issue.
+constexpr u32 SysGoldHenSdk = 500;
+constexpr u32 SysPhyshmOpen = 629;
+constexpr u32 SysPhyshmUnlink = 630;
+
+// Guest code lives below the shadPS4 executable (see USER_MAX in address_space.cpp).
+constexpr u32 GuestIpHighLimit = 0x5500;
+
+// si_code of a seccomp SECCOMP_RET_TRAP signal (SYS_SECCOMP, not always exposed by libc headers).
+constexpr int SiCodeSeccomp = 1;
+
+constexpr u64 GoldHenSdkVersion = 0x100;
+constexpr u64 OrbisEnosys = 78;
+constexpr u64 OrbisEinval = 22;
+
+enum SdkCmd : u64 {
+    Version = 0,
+    Klog = 1,
+    Jailbreak = 2,
+    Unjailbreak = 3,
+    ProcessInfo = 4,
+    ProcessRw = 5,
+    ProcessPrxLoad = 6,
+    ProcessPrxUnload = 7,
+};
+
+#pragma pack(push, 1)
+struct ProcInfo {
+    s32 pid;
+    char name[40];
+    char path[64];
+    char titleid[16];
+    char contentid[64];
+    char version[6];
+    u64 base_address;
+};
+struct ProcRw {
+    u64 address;
+    void* data;
+    u64 length;
+    u64 write_flags;
+};
+struct ProcPrxLoad {
+    char process_name[32];
+    char prx_path[100];
+    u64 res;
+};
+struct ProcPrxUnload {
+    char process_name[32];
+    u64 prx_handle;
+    u64 res;
+};
+#pragma pack(pop)
+static_assert(sizeof(ProcInfo) == 202);
+
+bool IsCusaId(std::string_view id) {
+    static const std::regex cusa{"CUSA[0-9]{5}"};
+    return std::regex_match(id.begin(), id.end(), cusa);
+}
+
+std::string TitleId() {
+    if (const char* env = std::getenv("SHADPS4_GOLDHEN_TITLE_ID"); env && IsCusaId(env)) {
+        return env;
+    }
+    const auto serial = Common::ElfInfo::Instance().GameSerial();
+    if (IsCusaId(serial)) {
+        return std::string{serial};
+    }
+    return "CUSA00000";
+}
+
+template <size_t N>
+void CopyString(char (&dst)[N], std::string_view src) {
+    const size_t len = std::min(src.size(), N - 1);
+    std::memcpy(dst, src.data(), len);
+    dst[len] = '\0';
+}
+
+void FillProcInfo(ProcInfo* info) {
+    std::memset(info, 0, sizeof(*info));
+    const std::string title_id = TitleId();
+    info->pid = getpid();
+    CopyString(info->name, "eboot.bin");
+    CopyString(info->path, "/app0/eboot.bin");
+    CopyString(info->titleid, title_id);
+    CopyString(info->contentid, "UP0000-" + title_id + "_00-0000000000000000");
+    const auto app_ver = Common::ElfInfo::Instance().AppVer();
+    CopyString(info->version, app_ver.size() == 5 ? app_ver : std::string_view{"01.00"});
+    if (auto* module = Common::Singleton<Core::Linker>::Instance()->GetModule(0)) {
+        info->base_address = module->GetBaseAddress();
+    }
+}
+
+// Returns {value, is_error}.
+std::pair<u64, bool> HandleSdkCmd(u64 cmd, void* data) {
+    switch (cmd) {
+    case SdkCmd::Version:
+        return {GoldHenSdkVersion, false};
+    case SdkCmd::Klog:
+        if (data) {
+            LOG_INFO(Core, "GoldHEN klog: {}", static_cast<const char*>(data));
+        }
+        return {0, false};
+    case SdkCmd::Jailbreak:
+    case SdkCmd::Unjailbreak:
+        return {0, false};
+    case SdkCmd::ProcessInfo: {
+        if (!data) {
+            return {OrbisEinval, true};
+        }
+        auto* info = static_cast<ProcInfo*>(data);
+        FillProcInfo(info);
+        LOG_INFO(Core, "GoldHEN proc_info: titleid {} base {:#x}", info->titleid,
+                 info->base_address);
+        return {0, false};
+    }
+    case SdkCmd::ProcessRw: {
+        auto* rw = static_cast<ProcRw*>(data);
+        if (!rw) {
+            return {OrbisEinval, true};
+        }
+        auto* target = reinterpret_cast<void*>(rw->address);
+        if (rw->write_flags) {
+            std::memcpy(target, rw->data, rw->length);
+        } else {
+            std::memcpy(rw->data, target, rw->length);
+        }
+        return {0, false};
+    }
+    case SdkCmd::ProcessPrxLoad:
+        if (data) {
+            static_cast<ProcPrxLoad*>(data)->res = static_cast<u64>(-1);
+        }
+        return {0, false};
+    case SdkCmd::ProcessPrxUnload:
+        if (data) {
+            static_cast<ProcPrxUnload*>(data)->res = static_cast<u64>(-1);
+        }
+        return {0, false};
+    default:
+        LOG_WARNING(Core, "GoldHEN sdk cmd {} unsupported", cmd);
+        return {OrbisEinval, true};
+    }
+}
+
+} // Anonymous namespace
+
+void InstallSyscallFilter() {
+    // Everything except guest-issued GoldHEN/physhm syscalls is allowed. The guest calls
+    // syscall 500 indirectly (rax = 0, number in rdi), so match both forms.
+    constexpr u32 ip_hi = offsetof(seccomp_data, instruction_pointer) + 4;
+    constexpr u32 arg0_lo = offsetof(seccomp_data, args[0]);
+    constexpr u32 arg0_hi = offsetof(seccomp_data, args[0]) + 4;
+    sock_filter filter[] = {
+        /* 0 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, arch)),
+        /* 1 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 0, 13),
+        /* 2 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, ip_hi),
+        /* 3 */ BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, GuestIpHighLimit, 11, 0),
+        /* 4 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+        /* 5 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SysGoldHenSdk, 10, 0),
+        /* 6 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SysPhyshmOpen, 9, 0),
+        /* 7 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SysPhyshmUnlink, 8, 0),
+        /* 8 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 6),
+        /* 9 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arg0_hi),
+        /* 10 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 4),
+        /* 11 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arg0_lo),
+        /* 12 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SysGoldHenSdk, 3, 0),
+        /* 13 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SysPhyshmOpen, 2, 0),
+        /* 14 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SysPhyshmUnlink, 1, 0),
+        /* 15 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        /* 16 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+    };
+    sock_fprog prog{
+        .len = static_cast<unsigned short>(std::size(filter)),
+        .filter = filter,
+    };
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        LOG_ERROR(Core, "GoldHEN: PR_SET_NO_NEW_PRIVS failed: {}", std::strerror(errno));
+        return;
+    }
+    if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog) != 0) {
+        LOG_ERROR(Core, "GoldHEN: seccomp filter install failed: {}", std::strerror(errno));
+        return;
+    }
+    LOG_INFO(Core, "GoldHEN: syscall filter installed (500/629/630 trap from guest code)");
+}
+
+bool HandleSigsys(void* siginfo, void* raw_context) {
+    const auto* info = static_cast<siginfo_t*>(siginfo);
+    if (info->si_code != SiCodeSeccomp) {
+        return false;
+    }
+    auto& regs = static_cast<ucontext_t*>(raw_context)->uc_mcontext.gregs;
+    // RAX holds -ENOSYS at this point; the trapped number comes from siginfo.
+    u64 nr = static_cast<u64>(info->si_syscall);
+    u64 args[3] = {static_cast<u64>(regs[REG_RDI]), static_cast<u64>(regs[REG_RSI]),
+                   static_cast<u64>(regs[REG_RDX])};
+    if (nr == 0) {
+        // FreeBSD syscall(2): the real number is the first argument.
+        nr = args[0];
+        args[0] = args[1];
+        args[1] = args[2];
+        args[2] = static_cast<u64>(regs[REG_R10]);
+    }
+
+    std::pair<u64, bool> result;
+    switch (nr) {
+    case SysGoldHenSdk:
+        result = HandleSdkCmd(args[0], reinterpret_cast<void*>(args[1]));
+        break;
+    case SysPhyshmOpen:
+    case SysPhyshmUnlink:
+        LOG_INFO(Core, "GoldHEN: syscall {} unsupported (ENOSYS)", nr);
+        result = {OrbisEnosys, true};
+        break;
+    default:
+        return false;
+    }
+
+    // FreeBSD convention: carry flag set means RAX holds an errno.
+    regs[REG_RAX] = static_cast<greg_t>(result.first);
+    if (result.second) {
+        regs[REG_EFL] |= 1;
+    } else {
+        regs[REG_EFL] &= ~greg_t{1};
+    }
+    return true;
+}
+
+#else
+
+void InstallSyscallFilter() {}
+
+bool HandleSigsys(void*, void*) {
+    return false;
+}
+
+#endif
 
 } // namespace Core::GoldHen

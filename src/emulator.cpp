@@ -43,6 +43,7 @@
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
+#include "core/goldhen_shim.h"
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/user_settings.h"
@@ -716,6 +717,10 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                 UpdatePlayTime(id);
             }
         });
+    }
+
+    if (Core::GoldHen::IsEnabled()) {
+        Core::GoldHen::InstallSyscallFilter();
     }
 
     linker->Execute(args);
