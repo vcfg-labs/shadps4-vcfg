@@ -18,6 +18,7 @@
 #include "core/file_sys/backends/host_fs.h"
 #include "core/file_sys/fs.h"
 #include "core/goldhen_shim.h"
+#include "core/hle_thunks.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/threads.h"
@@ -459,6 +460,10 @@ bool Linker::Resolve(const std::string& name, Loader::SymbolType sym_type, Modul
     const auto* record = m_hle_symbols.FindSymbol(sr);
     if (record) {
         *return_info = *record;
+        if (Core::GoldHen::IsEnabled() && sym_type == Loader::SymbolType::Function) {
+            // Guest code calls HLE functions through a patchable guest-memory thunk.
+            return_info->virtual_address = HleThunks::Get(record->virtual_address);
+        }
         Core::Devtools::Widget::ModuleList::AddModule(sr.library);
         return true;
     }

@@ -999,6 +999,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/debugger.h
          src/core/goldhen_shim.cpp
          src/core/goldhen_shim.h
+         src/core/hle_thunks.cpp
+         src/core/hle_thunks.h
          src/core/linker.cpp
          src/core/linker.h
          src/core/memory.cpp
