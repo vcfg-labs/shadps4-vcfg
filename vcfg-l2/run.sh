@@ -1,19 +1,22 @@
 #!/bin/bash
 # Run the fork's shadps4 under Xvfb in the image; all inputs mounted read-only.
 #   run.sh (--elf <eboot/elf> | --game <dir with eboot.bin>) --title CUSAxxxxx [--prx <plugin.prx>]...
-#          [--seconds N] [--out <dir>] [--image <tag>] [--no-goldhen]
+#          [--seconds N] [--out <dir>] [--image <tag>] [--no-goldhen] [--gpu]
+# --gpu: use the host GPU through /dev/dri with Mesa RADV instead of llvmpipe (default). RADV's X11 WSI needs DRI3,
+# which Xvfb lacks (no present queue, the emulator then dies with "XIO: fatal IO error ... :99"), so the software
+# WSI path is forced with MESA_VK_WSI_DEBUG=sw.
 # Each --prx is deployed as custom_modules/<title>/NN-<name>.prx (10, 20, ... in argument order), and
 # SHADPS4_GOLDHEN=1 + SHADPS4_GOLDHEN_TITLE_ID=<title> are set (unless --no-goldhen).
 # Output default: ~/.cache/vcfg-l2-fork/runs/<title>-<time>. Logs are copied to <out>/<title>/.
 set -euo pipefail
 CACHE=${VCFG_L2_CACHE:-$HOME/.cache/vcfg-l2-fork}
-IMAGE=vcfg-l2-fork:latest; SECS=60; OUT=""; ELF=""; PRX=(); TITLE=""; GAME=""; GOLDHEN=1
+IMAGE=vcfg-l2-fork:latest; SECS=60; OUT=""; ELF=""; PRX=(); TITLE=""; GAME=""; GOLDHEN=1; GPU=0
 read -r -a LIMITS <<< "${DOCKER_LIMITS:---cpus=2 --memory=4g --memory-swap=4g}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --elf) ELF=$2; shift 2;; --prx) PRX+=("$2"); shift 2;; --title) TITLE=$2; shift 2;;
     --seconds) SECS=$2; shift 2;; --out) OUT=$2; shift 2;; --game) GAME=$2; shift 2;; --image) IMAGE=$2; shift 2;;
-    --no-goldhen) GOLDHEN=0; shift;;
+    --no-goldhen) GOLDHEN=0; shift;; --gpu) GPU=1; shift;;
     *) echo "unknown argument $1"; exit 2;;
   esac
 done
@@ -40,9 +43,16 @@ for p in "${PRX[@]}"; do
 done
 ENVS=()
 [ "$GOLDHEN" = 0 ] || ENVS=(-e SHADPS4_GOLDHEN=1 -e "SHADPS4_GOLDHEN_TITLE_ID=$TITLE")
-echo "run $TITLE: target=${GAME:-$ELF} prx=[${PRX[*]}] goldhen=$GOLDHEN out=$OUT (${SECS}s)"
+GPUARGS=()
+if [ "$GPU" = 1 ]; then
+  [ -d /dev/dri ] || { echo "--gpu: no /dev/dri on this host"; exit 2; }
+  GPUARGS=(--device /dev/dri -e MESA_VK_WSI_DEBUG=sw
+           -e VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json -e VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json)
+  for g in $(stat -c %g /dev/dri/card* /dev/dri/renderD* 2>/dev/null | sort -u); do GPUARGS+=(--group-add "$g"); done
+fi
+echo "run $TITLE: target=${GAME:-$ELF} prx=[${PRX[*]}] goldhen=$GOLDHEN gpu=$GPU out=$OUT (${SECS}s)"
 set +e
-docker run --rm --init "${LIMITS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "${ENVS[@]}" -w /work "${MOUNTS[@]}" \
+docker run --rm --init "${LIMITS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "${ENVS[@]}" "${GPUARGS[@]}" -w /work "${MOUNTS[@]}" \
   --entrypoint with-xvfb "$IMAGE" \
   timeout --signal=INT --kill-after=15 "$SECS" /opt/shadps4/shadps4 -g "$TARGET"
 RC=$?
