@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <unordered_set>
 #include "common/assert.h"
 #include "shader_recompiler/ir/passes/ir_passes.h"
 #include "shader_recompiler/ir/passes/resource_pass.h"
@@ -14,6 +15,58 @@ static bool IsSharpSource(const IR::Inst* inst) {
     return inst->GetOpcode() == IR::Opcode::GetUserData ||
            inst->GetOpcode() == IR::Opcode::ReadConst ||
            inst->GetOpcode() == IR::Opcode::ReadConstBuffer;
+}
+
+static bool IsUndefOpcode(IR::Opcode op) {
+    return op == IR::Opcode::UndefU32 || op == IR::Opcode::UndefU1 ||
+           op == IR::Opcode::UndefU8 || op == IR::Opcode::UndefU16 ||
+           op == IR::Opcode::UndefF32 || op == IR::Opcode::UndefU64;
+}
+
+// Collects the distinct non-undefined values a Phi can produce. Returns false if there is more
+// than one, in which case the sharp dword really depends on control flow.
+static bool CollectPhiValue(IR::Inst* phi, std::unordered_set<IR::Inst*>& visited,
+                            IR::Value& result) {
+    if (!visited.insert(phi).second) {
+        return true;
+    }
+    for (size_t i = 0; i < phi->NumArgs(); ++i) {
+        const IR::Value operand = phi->Arg(i);
+        IR::Inst* inst = operand.TryInst();
+        if (inst && inst->GetOpcode() == IR::Opcode::Phi) {
+            if (!CollectPhiValue(inst, visited, result)) {
+                return false;
+            }
+        } else if (inst && IsUndefOpcode(inst->GetOpcode())) {
+            continue;
+        } else if (result.IsEmpty()) {
+            result = operand;
+        } else if (!(result == operand)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Sharps set under a condition leave the other path undefined, which leaves a Phi with a single
+// real value in the handle dwords. Rewrite those handle args to that value.
+static void ResolvePhiSharpDwords(IR::Inst* composite) {
+    if (composite->GetOpcode() != IR::Opcode::CompositeConstructU32x2 &&
+        composite->GetOpcode() != IR::Opcode::CompositeConstructU32x3 &&
+        composite->GetOpcode() != IR::Opcode::CompositeConstructU32x4) {
+        return;
+    }
+    for (size_t i = 0; i < composite->NumArgs(); ++i) {
+        IR::Inst* phi = composite->Arg(i).TryInst();
+        if (!phi || phi->GetOpcode() != IR::Opcode::Phi) {
+            continue;
+        }
+        std::unordered_set<IR::Inst*> visited;
+        IR::Value result;
+        if (CollectPhiValue(phi, visited, result) && !result.IsEmpty()) {
+            composite->SetArg(i, result);
+        }
+    }
 }
 
 struct StridePatchResult {
@@ -298,6 +351,7 @@ void MarkReadConstBufferSharpSources(const SharpReference& sharp) {
 
 void DiscoverBufferSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList& resources) {
     IR::Inst* handle = inst.Arg(0).Inst();
+    ResolvePhiSharpDwords(handle);
     auto& resource = resources.emplace_back(&inst);
     auto& vsharp = resource.sharps[0];
 
@@ -340,10 +394,12 @@ void DiscoverImageSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList&
 
     // Gather T# dwords
     IR::Inst* tsharp_low = image_handle->Arg(0).Inst();
+    ResolvePhiSharpDwords(tsharp_low);
     for (size_t i = 0; i < tsharp_low->NumArgs(); ++i) {
         tsharp.dwords[tsharp.num_dwords++] = tsharp_low->Arg(i);
     }
     if (auto tsharp_high = image_handle->Arg(1).TryInst()) {
+        ResolvePhiSharpDwords(tsharp_high);
         for (size_t i = 0; i < tsharp_high->NumArgs(); ++i) {
             tsharp.dwords[tsharp.num_dwords++] = tsharp_high->Arg(i);
         }
@@ -364,7 +420,8 @@ void DiscoverImageSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList&
     }
 
     // Gather S# dwords
-    const IR::Inst* sampler = inst.Arg(1).Inst();
+    IR::Inst* sampler = inst.Arg(1).Inst();
+    ResolvePhiSharpDwords(sampler);
     auto& ssharp = resource.sharps[1];
     for (size_t i = 0; i < sampler->NumArgs(); ++i) {
         ssharp.dwords[ssharp.num_dwords++] = sampler->Arg(i);
