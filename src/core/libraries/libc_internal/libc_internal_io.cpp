@@ -3,7 +3,9 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <limits>
 #include <map>
+#include <vector>
 
 #include <common/va_ctx.h>
 #include "common/alignment.h"
@@ -464,6 +466,150 @@ s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file) {
     return 0;
 }
 
+// Guest varargs use the SysV x86-64 va_list layout. On non-Windows x86-64 hosts this is also the
+// host layout, so the host formatting/scanning functions can consume guest va_lists directly.
+#ifndef _WIN32
+static_assert(sizeof(Common::VaList) == sizeof(va_list));
+static va_list& HostVaList(Common::VaList* list) {
+    return *reinterpret_cast<va_list*>(list);
+}
+#endif
+
+static s32 GuestVsnprintf(char* s, u64 n, const char* format, Common::VaList* list) {
+#ifndef _WIN32
+    return std::vsnprintf(s, n, format, HostVaList(list));
+#else
+    LOG_ERROR(Lib_LibcInternal, "vsnprintf is not supported on this host");
+    return -1;
+#endif
+}
+
+static s32 GuestVsscanf(const char* str, const char* format, Common::VaList* list) {
+#ifndef _WIN32
+    return std::vsscanf(str, format, HostVaList(list));
+#else
+    LOG_ERROR(Lib_LibcInternal, "vsscanf is not supported on this host");
+    return -1;
+#endif
+}
+
+// Formats into a heap buffer when the result does not fit on the stack.
+static s32 FormatAndWrite(s32 fd, const char* format, Common::VaList* list) {
+    char stack_buf[1024];
+    Common::VaList copy = *list;
+    s32 len = GuestVsnprintf(stack_buf, sizeof(stack_buf), format, &copy);
+    if (len < 0) {
+        return len;
+    }
+    if (static_cast<u64>(len) < sizeof(stack_buf)) {
+        return Libraries::Kernel::sceKernelWrite(fd, stack_buf, len) < 0 ? -1 : len;
+    }
+    std::vector<char> heap_buf(len + 1);
+    GuestVsnprintf(heap_buf.data(), heap_buf.size(), format, list);
+    return Libraries::Kernel::sceKernelWrite(fd, heap_buf.data(), len) < 0 ? -1 : len;
+}
+
+s32 PS4_SYSV_ABI internal_vsnprintf(char* s, u64 n, const char* format, Common::VaList* list) {
+    return GuestVsnprintf(s, n, format, list);
+}
+
+s32 PS4_SYSV_ABI internal_vsprintf(char* s, const char* format, Common::VaList* list) {
+    return GuestVsnprintf(s, std::numeric_limits<s32>::max(), format, list);
+}
+
+s32 PS4_SYSV_ABI internal_printf(VA_ARGS) {
+    VA_CTX(ctx);
+    const char* format = Common::vaArgPtr<const char>(&ctx.va_list);
+    return FormatAndWrite(1, format, &ctx.va_list);
+}
+
+s32 PS4_SYSV_ABI internal_fprintf(VA_ARGS) {
+    VA_CTX(ctx);
+    auto* file = Common::vaArgPtr<OrbisFILE>(&ctx.va_list);
+    const char* format = Common::vaArgPtr<const char>(&ctx.va_list);
+    internal__Lockfilelock(file);
+    const s32 result = FormatAndWrite(file->_Handle, format, &ctx.va_list);
+    internal__Unlockfilelock(file);
+    return result;
+}
+
+s32 PS4_SYSV_ABI internal_sscanf(VA_ARGS) {
+    VA_CTX(ctx);
+    const char* str = Common::vaArgPtr<const char>(&ctx.va_list);
+    const char* format = Common::vaArgPtr<const char>(&ctx.va_list);
+    return GuestVsscanf(str, format, &ctx.va_list);
+}
+
+u64 PS4_SYSV_ABI internal_fwrite(const void* ptr, u64 size, u64 nmemb, OrbisFILE* file) {
+    if (size == 0 || nmemb == 0) {
+        return 0;
+    }
+    // Unbuffered: writes go straight to the file handle, so fflush has nothing to do.
+    internal__Lockfilelock(file);
+    const s64 written = Libraries::Kernel::sceKernelWrite(file->_Handle, ptr, size * nmemb);
+    internal__Unlockfilelock(file);
+    return written < 0 ? 0 : static_cast<u64>(written) / size;
+}
+
+s32 PS4_SYSV_ABI internal_fputs(const char* str, OrbisFILE* file) {
+    const u64 len = std::strlen(str);
+    return internal_fwrite(str, 1, len, file) == len ? 0 : -1;
+}
+
+s32 PS4_SYSV_ABI internal_fgetc(OrbisFILE* file) {
+    u8 c{};
+    return internal_fread(reinterpret_cast<char*>(&c), 1, 1, file) == 1 ? c : -1;
+}
+
+char* PS4_SYSV_ABI internal_fgets(char* str, s32 n, OrbisFILE* file) {
+    if (n <= 0) {
+        return nullptr;
+    }
+    s32 i = 0;
+    while (i < n - 1) {
+        const s32 c = internal_fgetc(file);
+        if (c < 0) {
+            break;
+        }
+        str[i++] = static_cast<char>(c);
+        if (c == '\n') {
+            break;
+        }
+    }
+    if (i == 0) {
+        return nullptr;
+    }
+    str[i] = '\0';
+    return str;
+}
+
+// Approximation: scans one line of input (enough for the single-line config files plugins read).
+s32 PS4_SYSV_ABI internal_fscanf(VA_ARGS) {
+    VA_CTX(ctx);
+    auto* file = Common::vaArgPtr<OrbisFILE>(&ctx.va_list);
+    const char* format = Common::vaArgPtr<const char>(&ctx.va_list);
+    char line[4096];
+    if (internal_fgets(line, sizeof(line), file) == nullptr) {
+        return -1;
+    }
+    return GuestVsscanf(line, format, &ctx.va_list);
+}
+
+s64 PS4_SYSV_ABI internal_ftell(OrbisFILE* file) {
+    internal__Lockfilelock(file);
+    s64 pos = Libraries::Kernel::posix_lseek(file->_Handle, 0, 1);
+    if (pos >= 0 && file->_Rend > file->_Next) {
+        // Account for data read into the buffer but not consumed yet.
+        pos -= file->_Rend - file->_Next;
+    }
+    internal__Unlockfilelock(file);
+    return pos;
+}
+
+s32 PS4_SYSV_ABI internal_remove(const char* path) {
+    return Libraries::Kernel::posix_unlink(path);
+}
+
 void RegisterlibSceLibcInternalIo(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("eLdDw6l0-bU", "libSceLibcInternal", 1, "libSceLibcInternal", internal_snprintf);
     LIB_FUNCTION("xGT4Mc55ViQ", "libSceLibcInternal", 1, "libSceLibcInternal", internal__Fofind);
@@ -483,6 +629,18 @@ void RegisterlibSceLibcInternalIo(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("lbB+UlZqVG0", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fread);
     LIB_FUNCTION("MUjC4lbHrK4", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fflush);
     LIB_FUNCTION("uodLYyUip20", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fclose);
+    LIB_FUNCTION("Q2V+iqvjgC0", "libSceLibcInternal", 1, "libSceLibcInternal", internal_vsnprintf);
+    LIB_FUNCTION("jbz9I9vkqkk", "libSceLibcInternal", 1, "libSceLibcInternal", internal_vsprintf);
+    LIB_FUNCTION("hcuQgD53UxM", "libSceLibcInternal", 1, "libSceLibcInternal", internal_printf);
+    LIB_FUNCTION("fffwELXNVFA", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fprintf);
+    LIB_FUNCTION("1Pk0qZQGeWo", "libSceLibcInternal", 1, "libSceLibcInternal", internal_sscanf);
+    LIB_FUNCTION("npLpPTaSuHg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fscanf);
+    LIB_FUNCTION("MpxhMh8QFro", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fwrite);
+    LIB_FUNCTION("QrZZdJ8XsX0", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fputs);
+    LIB_FUNCTION("AEuF3F2f8TA", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fgetc);
+    LIB_FUNCTION("KdP-nULpuGw", "libSceLibcInternal", 1, "libSceLibcInternal", internal_fgets);
+    LIB_FUNCTION("Qazy8LmXTvw", "libSceLibcInternal", 1, "libSceLibcInternal", internal_ftell);
+    LIB_FUNCTION("MZO7FXyAPU8", "libSceLibcInternal", 1, "libSceLibcInternal", internal_remove);
 }
 
 } // namespace Libraries::LibcInternal
