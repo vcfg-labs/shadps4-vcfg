@@ -104,6 +104,7 @@ enum class VMAType : u32 {
     Code = 7,
     File = 8,
     System = 9,
+    PhysShm = 10,
 };
 
 struct VirtualMemoryArea {
@@ -321,11 +322,14 @@ private:
 
     bool HasPhysicalBacking(const VirtualMemoryArea& vma) {
         return vma.type == VMAType::Direct || vma.type == VMAType::Flexible ||
-               vma.type == VMAType::Pooled;
+               vma.type == VMAType::Pooled || vma.type == VMAType::PhysShm;
     }
 
     VMAHandle CreateArea(VAddr virtual_addr, u64 size, MemoryProt prot, MemoryMapFlags flags,
                          VMAType type, std::string_view name, u64 alignment);
+
+    s32 MapPhysShm(void** out_addr, VAddr virtual_addr, u64 size, MemoryProt prot,
+                   MemoryMapFlags flags, s32 fd, PAddr phys_base, u64 object_size, u64 offset);
 
     VAddr SearchFree(VAddr virtual_addr, u64 size, u32 alignment);
 

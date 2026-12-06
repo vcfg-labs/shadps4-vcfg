@@ -7,6 +7,7 @@
 #include "common/debug.h"
 #include "common/elf_info.h"
 #include "core/emulator_settings.h"
+#include "core/file_sys/devices/physhm_device.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -713,6 +714,13 @@ s32 MemoryManager::MapFile(void** out_addr, VAddr virtual_addr, u64 size, Memory
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
+    if (file->type == Core::FileSys::FileType::Device) {
+        if (const auto* physhm = dynamic_cast<Core::Devices::PhyshmDevice*>(file->device.get())) {
+            return MapPhysShm(out_addr, virtual_addr, size, prot, flags, fd, physhm->PhysBase(),
+                              physhm->Size(), static_cast<u64>(phys_addr));
+        }
+    }
+
     if (file->type != Core::FileSys::FileType::Regular) {
         LOG_WARNING(Kernel_Vmm, "Unsupported file type for mmap, fd {}", fd);
         return ORBIS_KERNEL_ERROR_EBADF;
@@ -823,6 +831,67 @@ s32 MemoryManager::MapFile(void** out_addr, VAddr virtual_addr, u64 size, Memory
         rasterizer->RegisterMemory(mapped_addr, size);
     }
 
+    *out_addr = std::bit_cast<void*>(mapped_addr);
+    return ORBIS_OK;
+}
+
+s32 MemoryManager::MapPhysShm(void** out_addr, VAddr virtual_addr, u64 size, MemoryProt prot,
+                              MemoryMapFlags flags, s32 fd, PAddr phys_base, u64 object_size,
+                              u64 offset) {
+    // Called from MapFile with unmap_mutex held. The object's physical memory is owned by the
+    // physhm registry: mapping it charges neither direct nor flexible memory, and unmapping
+    // frees nothing. Unlike regular files, GPU access is allowed.
+    if (offset % GUEST_PAGE_SIZE != 0 || offset > object_size || size > object_size - offset) {
+        LOG_ERROR(Kernel_Vmm, "physhm mmap fd {} offset {:#x} size {:#x} outside object of {:#x}",
+                  fd, offset, size, object_size);
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (True(prot & MemoryProt::CpuExec)) {
+        prot &= ~MemoryProt::CpuExec;
+    }
+
+    if (True(flags & MemoryMapFlags::Fixed) && True(flags & MemoryMapFlags::NoOverwrite)) {
+        if (!IsValidMapping(virtual_addr, size)) {
+            LOG_ERROR(Kernel_Vmm, "addr = {:#x} size = {:#x} is outside the memory map",
+                      virtual_addr, size);
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+        auto vma = FindVMA(virtual_addr)->second;
+        auto remaining_size = vma.base + vma.size - virtual_addr;
+        if (!vma.IsFree() || remaining_size < size) {
+            LOG_ERROR(Kernel_Vmm, "Unable to map {:#x} bytes at address {:#x}", size, virtual_addr);
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+    } else if (False(flags & MemoryMapFlags::Fixed)) {
+        virtual_addr = virtual_addr == 0 ? DEFAULT_MAPPING_BASE : virtual_addr;
+        virtual_addr = SearchFree(virtual_addr, size, GUEST_PAGE_SIZE);
+        if (virtual_addr == -1) {
+            return ORBIS_KERNEL_ERROR_ENOMEM;
+        }
+    }
+
+    if (IsValidGpuMapping(virtual_addr, size)) {
+        rasterizer->UnmapMemory(virtual_addr, size);
+    }
+
+    std::unique_lock lk2{mutex};
+    auto new_vma_handle =
+        CreateArea(virtual_addr, size, prot, flags, VMAType::PhysShm, "physhm", 0);
+    auto& new_vma = new_vma_handle->second;
+    new_vma.fd = fd;
+    new_vma.disallow_merge = true;
+    const PAddr phys_addr = phys_base + offset;
+    new_vma.phys_areas[0] = PhysicalMemoryArea{phys_addr, size, 0, PhysicalMemoryType::Mapped};
+    const auto mapped_addr = new_vma.base;
+    impl.Map(mapped_addr, size, phys_addr, false);
+    rasterizer->RegisterMemory(mapped_addr, size);
+    lk2.unlock();
+
+    if (IsValidGpuMapping(mapped_addr, size)) {
+        rasterizer->MapMemory(mapped_addr, size);
+    }
+    LOG_INFO(Kernel_Vmm, "physhm mmap fd {}: {:#x} bytes at {:#x} (phys {:#x}), prot {:#x}", fd,
+             size, mapped_addr, phys_addr, static_cast<u32>(prot));
     *out_addr = std::bit_cast<void*>(mapped_addr);
     return ORBIS_OK;
 }
