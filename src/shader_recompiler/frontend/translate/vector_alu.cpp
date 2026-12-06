@@ -1508,31 +1508,20 @@ void Translator::V_DIV_FMAS_F64(const GcnInst& inst) {
 }
 
 void Translator::V_DIV_FIXUP_F32(const GcnInst& inst) {
-    // src0 = quotient, src1 = denominator, src2 = numerator
-    const IR::F32 quotient{GetSrc<IR::F32>(inst.src[0])};
+    // src0 = quotient, src1 = denominator, src2 = numerator.
+    // DIV_SCALE does not scale and the rcp-based quotient is inexact for large or
+    // denormal denominators, so always compute the IEEE division directly.
     const IR::F32 den{GetSrc<IR::F32>(inst.src[1])};
     const IR::F32 num{GetSrc<IR::F32>(inst.src[2])};
-    // Special cases (NaN, infinity, zero denominator) follow IEEE division.
-    const IR::U1 special{ir.LogicalOr(
-        ir.LogicalOr(ir.FPIsNan(den), ir.FPIsNan(num)),
-        ir.LogicalOr(ir.LogicalOr(ir.FPIsInf(den), ir.FPIsInf(num)),
-                     ir.FPEqual(den, ir.Imm32(0.0f))))};
-    const IR::F32 result{ir.Select(special, ir.FPDiv(num, den), quotient)};
-    SetDst(inst.dst[0], result);
+    SetDst(inst.dst[0], ir.FPDiv(num, den));
 }
 
 void Translator::V_DIV_FIXUP_F64(const GcnInst& inst) {
-    // src0 = quotient, src1 = denominator, src2 = numerator
-    const IR::F64 quotient{GetSrc64<IR::F64>(inst.src[0])};
+    // src0 = quotient, src1 = denominator, src2 = numerator.
+    // See V_DIV_FIXUP_F32.
     const IR::F64 den{GetSrc64<IR::F64>(inst.src[1])};
     const IR::F64 num{GetSrc64<IR::F64>(inst.src[2])};
-    // Special cases (NaN, infinity, zero denominator) follow IEEE division.
-    const IR::U1 special{ir.LogicalOr(
-        ir.LogicalOr(ir.FPIsNan(den), ir.FPIsNan(num)),
-        ir.LogicalOr(ir.LogicalOr(ir.FPIsInf(den), ir.FPIsInf(num)),
-                     ir.FPEqual(den, ir.Imm64(0.0))))};
-    const IR::F64 result{ir.Select(special, ir.FPDiv(num, den), quotient)};
-    SetDst64(inst.dst[0], result);
+    SetDst64(inst.dst[0], ir.FPDiv(num, den));
 }
 
 void Translator::V_MIN3_F32(const GcnInst& inst) {
