@@ -2,7 +2,7 @@
 # Run the fork's shadps4 under Xvfb in the image; all inputs mounted read-only.
 #   run.sh (--elf <eboot/elf> | --game <dir with eboot.bin>) --title CUSAxxxxx [--prx <plugin.prx>]...
 #          [--seconds N] [--out <dir>] [--image <tag>] [--no-goldhen] [--gpu]
-# --gpu: use the host GPU through /dev/dri with Mesa RADV instead of llvmpipe (default). RADV's X11 WSI needs DRI3,
+# --gpu: use the host AMD GPU through /dev/dri with Mesa RADV only (forces radeon_icd.json; not for NVIDIA/Intel) instead of llvmpipe (default). RADV's X11 WSI needs DRI3,
 # which Xvfb lacks (no present queue, the emulator then dies with "XIO: fatal IO error ... :99"), so the software
 # WSI path is forced with MESA_VK_WSI_DEBUG=sw.
 # Each --prx is deployed as custom_modules/<title>/NN-<name>.prx (10, 20, ... in argument order), and

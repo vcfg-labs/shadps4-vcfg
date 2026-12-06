@@ -240,7 +240,15 @@ static constexpr const BinaryInfo* SearchBinaryInfo(const u32* code) {
     const u32* end = code + search_limit;
     for (const u32* it = code; it < end; ++it) {
         if (const BinaryInfo* info = std::bit_cast<const BinaryInfo*>(it); info->Valid()) {
-            return info;
+            // Only accept a footer that belongs to this code: it must sit right after the
+            // code it describes. Otherwise it is the footer of another shader placed behind
+            // footer-less code, so fall back to decoding up to the last s_endpgm.
+            const u64 footer_offset = u64(it - code) * sizeof(u32);
+            if (info->length != 0 && footer_offset >= info->length &&
+                footer_offset - info->length < 16) {
+                return info;
+            }
+            return nullptr;
         }
     }
     return nullptr;
