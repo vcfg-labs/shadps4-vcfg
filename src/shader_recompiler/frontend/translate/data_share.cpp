@@ -90,6 +90,14 @@ void Translator::EmitDataShare(const GcnInst& inst) {
         return DS_READ(64, false, true, false, inst);
     case Opcode::DS_READ2ST64_B64:
         return DS_READ(64, false, true, true, inst);
+    case Opcode::DS_WRITE_B96:
+        return DS_WRITE(96, false, false, false, inst);
+    case Opcode::DS_WRITE_B128:
+        return DS_WRITE(128, false, false, false, inst);
+    case Opcode::DS_READ_B96:
+        return DS_READ(96, false, false, false, inst);
+    case Opcode::DS_READ_B128:
+        return DS_READ(128, false, false, false, inst);
     default:
         LogMissingOpcode(inst);
     }
@@ -235,6 +243,12 @@ void Translator::DS_WRITE(int bit_size, bool is_signed, bool is_pair, bool strid
         } else if (bit_size == 16) {
             ir.WriteShared(16, ir.UConvert(16, ir.GetVectorReg(data1)), addr1, is_gds);
         }
+    } else if (bit_size > 64) {
+        // DS_WRITE_B96 / DS_WRITE_B128: consecutive dwords from data0.
+        for (int i = 0; i < bit_size / 32; i++) {
+            const IR::U32 addr_i = ir.IAdd(addr, ir.Imm32(offset + u32(i) * 4));
+            ir.WriteShared(32, ir.GetVectorReg(data0 + i), addr_i, is_gds);
+        }
     } else {
         const IR::U32 addr0 = ir.IAdd(addr, ir.Imm32(offset));
         if (bit_size == 64) {
@@ -285,6 +299,12 @@ void Translator::DS_READ(int bit_size, bool is_signed, bool is_pair, bool stride
             ir.SetVectorReg(dst_reg++, IR::U32{data1});
         } else if (bit_size == 16) {
             ir.SetVectorReg(dst_reg++, IR::U32{ir.UConvert(32, IR::U16{data1})});
+        }
+    } else if (bit_size > 64) {
+        // DS_READ_B96 / DS_READ_B128: consecutive dwords into dst.
+        for (int i = 0; i < bit_size / 32; i++) {
+            const IR::U32 addr_i = ir.IAdd(addr, ir.Imm32(offset + u32(i) * 4));
+            ir.SetVectorReg(dst_reg + i, IR::U32{ir.LoadShared(32, false, addr_i, is_gds)});
         }
     } else {
         const IR::U32 addr0 = ir.IAdd(addr, ir.Imm32(offset));
