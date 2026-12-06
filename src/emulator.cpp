@@ -44,6 +44,7 @@
 #include "core/libraries/save_data/save_backup.h"
 #include "core/libraries/usbd/usbstorage.h"
 #include "core/goldhen_shim.h"
+#include "core/physhm.h"
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/user_settings.h"
@@ -99,6 +100,7 @@ void Emulator::Shutdown() {
         return;
     }
     Common::Log::Flush();
+    Core::Physhm::StopCreator();
     Libraries::SaveData::Backup::StopThread();
     Storage::DataBase::Instance().Close();
     play_time_thread.request_stop();

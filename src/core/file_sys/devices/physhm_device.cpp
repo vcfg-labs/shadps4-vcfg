@@ -9,6 +9,7 @@ namespace Core::Devices {
 s32 PhyshmDevice::fstat(Libraries::Kernel::OrbisKernelStat* sb) {
     // As the console kernel reports a physhm descriptor: this mode, no links, the size in bytes
     // and in 16 KB pages as the block count.
+    *sb = {};
     sb->st_mode = 0110666;
     sb->st_nlink = 0;
     sb->st_blksize = 0x4000;

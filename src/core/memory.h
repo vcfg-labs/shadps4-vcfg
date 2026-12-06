@@ -196,6 +196,11 @@ public:
         return total_direct_size;
     }
 
+    // Lowest physical address of flexible memory in the backing (fixed at construction).
+    PAddr GetFlexiblePhysBase() const {
+        return flexible_phys_base;
+    }
+
     u64 GetTotalFlexibleSize() const {
         return total_flexible_size;
     }
@@ -357,6 +362,7 @@ private:
     Common::SharedFirstMutex mutex{};
     std::mutex unmap_mutex{};
     u64 total_direct_size{};
+    PAddr flexible_phys_base{};
     u64 total_flexible_size{};
     u64 flexible_usage{};
     u64 pool_budget{};

@@ -23,6 +23,12 @@ struct Object {
 // the memory regions are set up and /data is mounted.
 void StartCreator();
 
+// Stops and joins the creator thread. Safe to call when it never started.
+void StopCreator();
+
+// True once StartCreator has registered the pool; syscalls 629/630 are served only then.
+bool IsEnabled();
+
 // Looks up a linked name. Returns nullopt when no object has that name.
 std::optional<Object> Find(std::string_view name);
 

@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -18,7 +20,6 @@
 #include "common/thread.h"
 #include "core/file_sys/fs.h"
 #include "core/goldhen_shim.h"
-#include "core/libraries/kernel/memory.h"
 #include "core/memory.h"
 #include "core/physhm.h"
 
@@ -40,6 +41,8 @@ constexpr std::string_view MarkerDir = "/data/bb_probe";
 
 std::mutex registry_mutex;
 std::map<std::string, Object, std::less<>> registry;
+std::atomic<bool> enabled{false};
+std::jthread creator_thread;
 
 void WriteMarker(const std::filesystem::path& path, const std::string& text) {
     // Write and rename, so the guest never reads half a file.
@@ -63,14 +66,22 @@ std::string ReadMarker(const std::filesystem::path& path) {
     return line;
 }
 
-void CreatorLoop(std::filesystem::path dir, u64 size) {
+void CreatorLoop(std::stop_token stop, std::filesystem::path dir, u64 size) {
     Common::SetCurrentThreadName("physhm_creator");
     u64 beat = 1;
     bool attached = false;
     const auto ready = dir / "physhm-d.ready";
     const auto cbeat = dir / "physhm-d.cbeat";
+    std::mutex wait_mutex;
+    std::condition_variable_any wait_cv;
     while (true) {
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        {
+            std::unique_lock lk{wait_mutex};
+            wait_cv.wait_for(lk, stop, std::chrono::seconds(1), [] { return false; });
+        }
+        if (stop.stop_requested()) {
+            return;
+        }
         WriteMarker(cbeat, fmt::format("beat {}\n", ++beat));
         std::error_code ec;
         if (!attached && std::filesystem::exists(dir / "physhm-d.attached", ec)) {
@@ -107,16 +118,25 @@ void StartCreator() {
     }
     const u64 size = static_cast<u64>(mb) * 1_MB;
 
-    // The slot lies in the backing above the direct memory limit and below flexible memory,
-    // so neither budget is charged.
+    // The slot is the top PoolSlotSize of the gap between direct memory [0, direct_top) and
+    // flexible memory [flex_base, flex_base + flex_size) in the backing, so it overlaps neither
+    // and neither budget is charged.
     auto* memory = Core::Memory::Instance();
-    const PAddr phys_base = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO - PoolSlotSize;
-    if (phys_base < memory->GetTotalDirectSize()) {
+    const u64 direct_top = memory->GetTotalDirectSize();
+    const PAddr flex_base = memory->GetFlexiblePhysBase();
+    const u64 flex_size = memory->GetTotalFlexibleSize();
+    if (flex_base < PoolSlotSize || flex_base - PoolSlotSize < direct_top) {
         LOG_ERROR(Core,
-                  "physhm creator: slot {:#x} is inside direct memory (size {:#x}), no pool",
-                  phys_base, memory->GetTotalDirectSize());
+                  "physhm creator: no {} MB gap between direct [0, {:#x}) and flexible [{:#x}, "
+                  "{:#x}), no pool",
+                  PoolSlotSize >> 20, direct_top, flex_base, flex_base + flex_size);
         return;
     }
+    const PAddr phys_base = flex_base - PoolSlotSize;
+    LOG_INFO(Core,
+             "physhm creator: pool [{:#x}, {:#x}) vs direct [0, {:#x}) and flexible [{:#x}, "
+             "{:#x}): no overlap",
+             phys_base, phys_base + size, direct_top, flex_base, flex_base + flex_size);
     u8* backing = memory->GetAddressSpace().BackingBase() + phys_base;
     for (u64 page = 0; page < size / PoolPage; ++page) {
         *reinterpret_cast<u64*>(backing + page * PoolPage) = PoolPattern ^ page;
@@ -125,6 +145,7 @@ void StartCreator() {
         std::scoped_lock lk{registry_mutex};
         registry.insert_or_assign(std::string{PoolName}, Object{phys_base, size});
     }
+    enabled = true;
 
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
     const auto dir = mnt->GetHostPath(MarkerDir);
@@ -145,7 +166,18 @@ void StartCreator() {
                             pid));
     LOG_INFO(Core, "physhm creator: {} {} MB at phys {:#x}, ready file written in {}", PoolName,
              mb, phys_base, dir.string());
-    std::thread(CreatorLoop, dir, size).detach();
+    creator_thread = std::jthread(CreatorLoop, dir, size);
+}
+
+void StopCreator() {
+    if (creator_thread.joinable()) {
+        creator_thread.request_stop();
+        creator_thread.join();
+    }
+}
+
+bool IsEnabled() {
+    return enabled;
 }
 
 std::optional<Object> Find(std::string_view name) {

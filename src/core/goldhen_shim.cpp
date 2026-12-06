@@ -60,6 +60,7 @@ constexpr u64 OrbisEnoent = 2;
 constexpr u64 OrbisEfault = 14;
 constexpr u64 OrbisEinval = 22;
 constexpr u64 OrbisEnametoolong = 63;
+constexpr u64 OrbisEnosys = 78;
 constexpr u64 OrbisOCreat = 0x200;
 constexpr size_t PhyshmNameMax = 256;
 
@@ -323,10 +324,16 @@ bool HandleSigsys(void* siginfo, void* raw_context) {
         result = HandleSdkCmd(args[0], reinterpret_cast<void*>(args[1]));
         break;
     case SysPhyshmOpen:
-        result = HandlePhyshmOpen(args[0], args[1], args[2]);
-        break;
     case SysPhyshmUnlink:
-        result = HandlePhyshmUnlink(args[0]);
+        if (!Core::Physhm::IsEnabled()) {
+            // No built-in creator: unchanged behaviour, as on a kernel without physhm.
+            LOG_INFO(Core, "GoldHEN: syscall {} unsupported (ENOSYS)", nr);
+            result = {OrbisEnosys, true};
+        } else if (nr == SysPhyshmOpen) {
+            result = HandlePhyshmOpen(args[0], args[1], args[2]);
+        } else {
+            result = HandlePhyshmUnlink(args[0]);
+        }
         break;
     default:
         return false;
