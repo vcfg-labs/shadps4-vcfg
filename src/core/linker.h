@@ -151,6 +151,7 @@ public:
     void* AllocateTlsForThread(bool is_primary);
     void FreeTlsForNonPrimaryThread(void* pointer);
 
+    void LoadGoldHenPlugins(const std::filesystem::path& dir);
     s32 LoadModule(const std::filesystem::path& elf_name, bool is_dynamic = false);
     s32 LoadAndStartModule(const std::filesystem::path& path, u64 args, const void* argp,
                            int* pRes);

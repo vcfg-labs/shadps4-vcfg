@@ -17,6 +17,7 @@
 #include "core/emulator_settings.h"
 #include "core/file_sys/backends/host_fs.h"
 #include "core/file_sys/fs.h"
+#include "core/goldhen_shim.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/threads.h"
@@ -180,13 +181,17 @@ void Linker::Execute(const std::vector<std::string>& args) {
         if (!std::filesystem::exists(custom_mod_directory)) {
             std::filesystem::create_directory(custom_mod_directory);
         }
-        for (const auto& entry : std::filesystem::directory_iterator(custom_mod_directory)) {
-            if (entry.is_regular_file()) {
-                LOG_INFO(Core_Linker, "Loading custom module: {}",
-                         fmt::UTF(entry.path().u8string()));
-                if (LoadAndStartModule(entry.path(), 0, nullptr, nullptr) == -1) {
-                    LOG_ERROR(Core_Linker, "Failed to load custom module: {}",
-                              fmt::UTF(entry.path().u8string()));
+        if (GoldHen::IsEnabled()) {
+            LoadGoldHenPlugins(custom_mod_directory);
+        } else {
+            for (const auto& entry : std::filesystem::directory_iterator(custom_mod_directory)) {
+                if (entry.is_regular_file()) {
+                    LOG_INFO(Core_Linker, "Loading custom module: {}",
+                             fmt::UTF(entry.path().u8string()));
+                    if (LoadAndStartModule(entry.path(), 0, nullptr, nullptr) == -1) {
+                        LOG_ERROR(Core_Linker, "Failed to load custom module: {}",
+                                  fmt::UTF(entry.path().u8string()));
+                    }
                 }
             }
         }
@@ -215,6 +220,41 @@ void Linker::Execute(const std::vector<std::string>& args) {
         params.entry_addr = module->GetEntryAddress();
         RunMainEntry(&params);
     });
+}
+
+void Linker::LoadGoldHenPlugins(const std::filesystem::path& dir) {
+    // GoldHEN loads plugins in a fixed order, so sort by file name (deploy as 10-a.prx, 20-b.prx).
+    std::vector<std::filesystem::path> paths;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        if (entry.is_regular_file()) {
+            paths.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(paths);
+
+    for (const auto& path : paths) {
+        const std::string name = path.filename().string();
+        LOG_INFO(Core_Linker, "Loading GoldHEN plugin: {}", name);
+        int start_result{};
+        const s32 handle = LoadAndStartModule(path, 0, nullptr, &start_result);
+        if (handle == -1) {
+            LOG_ERROR(Core_Linker, "Failed to load GoldHEN plugin: {}", name);
+            continue;
+        }
+        LOG_INFO(Core_Linker, "{}: module_start = {}", name, start_result);
+        auto* module = GetModule(handle);
+        if (const auto* plugin_name = module->FindByName("g_pluginName")) {
+            LOG_INFO(Core_Linker, "{}: plugin name {}", name,
+                     *static_cast<const char* const*>(plugin_name));
+        }
+        using PluginLoad = PS4_SYSV_ABI s32 (*)(s32, const char**);
+        if (auto* plugin_load = reinterpret_cast<PluginLoad>(module->FindByName("plugin_load"))) {
+            const s32 result = plugin_load(0, nullptr);
+            LOG_INFO(Core_Linker, "{}: plugin_load = {:#x}", name, result);
+        } else {
+            LOG_WARNING(Core_Linker, "{}: no plugin_load export", name);
+        }
+    }
 }
 
 s32 Linker::LoadModule(const std::filesystem::path& elf_name, bool is_dynamic) {
