@@ -224,7 +224,6 @@ void Linker::Execute(const std::vector<std::string>& args) {
 }
 
 void Linker::LoadGoldHenPlugins(const std::filesystem::path& dir) {
-    // GoldHEN loads plugins in a fixed order, so sort by file name (deploy as 10-a.prx, 20-b.prx).
     std::vector<std::filesystem::path> paths;
     for (const auto& entry : std::filesystem::directory_iterator(dir)) {
         if (entry.is_regular_file()) {
@@ -243,6 +242,10 @@ void Linker::LoadGoldHenPlugins(const std::filesystem::path& dir) {
             continue;
         }
         LOG_INFO(Core_Linker, "{}: module_start = {}", name, start_result);
+        if (start_result != 0) {
+            LOG_ERROR(Core_Linker, "{}: module_start failed, skipping plugin_load", name);
+            continue;
+        }
         auto* module = GetModule(handle);
         if (const auto* plugin_name = module->FindByName("g_pluginName")) {
             LOG_INFO(Core_Linker, "{}: plugin name {}", name,
@@ -461,7 +464,6 @@ bool Linker::Resolve(const std::string& name, Loader::SymbolType sym_type, Modul
     if (record) {
         *return_info = *record;
         if (Core::GoldHen::IsEnabled() && sym_type == Loader::SymbolType::Function) {
-            // Guest code calls HLE functions through a patchable guest-memory thunk.
             return_info->virtual_address = HleThunks::Get(record->virtual_address);
         }
         Core::Devtools::Widget::ModuleList::AddModule(sr.library);

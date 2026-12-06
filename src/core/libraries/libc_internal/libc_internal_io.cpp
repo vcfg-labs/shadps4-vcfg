@@ -493,7 +493,6 @@ static s32 GuestVsscanf(const char* str, const char* format, Common::VaList* lis
 #endif
 }
 
-// Formats into a heap buffer when the result does not fit on the stack.
 static s32 FormatAndWrite(s32 fd, const char* format, Common::VaList* list) {
     char stack_buf[1024];
     Common::VaList copy = *list;
@@ -546,6 +545,11 @@ u64 PS4_SYSV_ABI internal_fwrite(const void* ptr, u64 size, u64 nmemb, OrbisFILE
     }
     // Unbuffered: writes go straight to the file handle, so fflush has nothing to do.
     internal__Lockfilelock(file);
+    if (file->_Rend > file->_Next) {
+        // Drop read-ahead so the write lands at the logical offset.
+        Libraries::Kernel::posix_lseek(file->_Handle, -(file->_Rend - file->_Next), 1);
+        file->_Next = file->_Rend;
+    }
     const s64 written = Libraries::Kernel::sceKernelWrite(file->_Handle, ptr, size * nmemb);
     internal__Unlockfilelock(file);
     return written < 0 ? 0 : static_cast<u64>(written) / size;
@@ -599,7 +603,6 @@ s64 PS4_SYSV_ABI internal_ftell(OrbisFILE* file) {
     internal__Lockfilelock(file);
     s64 pos = Libraries::Kernel::posix_lseek(file->_Handle, 0, 1);
     if (pos >= 0 && file->_Rend > file->_Next) {
-        // Account for data read into the buffer but not consumed yet.
         pos -= file->_Rend - file->_Next;
     }
     internal__Unlockfilelock(file);

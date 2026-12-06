@@ -293,7 +293,8 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     case SIGTRAP:
     case SIGABRT:
     case SIGSYS: {
-        if (sig == SIGSYS && Core::GoldHen::HandleSigsys(info, raw_context)) {
+        if (sig == SIGSYS && Core::GoldHen::IsEnabled() &&
+            Core::GoldHen::HandleSigsys(info, raw_context)) {
             return;
         }
         if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {

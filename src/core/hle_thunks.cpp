@@ -60,7 +60,6 @@ VAddr Get(VAddr host_addr) {
     }
     u8* slot = region + used;
     used += SlotSize;
-    // movabs r11, imm64; jmp r11; then 0xCC padding (already filled).
     slot[0] = 0x49;
     slot[1] = 0xBB;
     std::memcpy(slot + 2, &host_addr, sizeof(host_addr));

@@ -39,7 +39,6 @@ bool IsEnabled() {
 
 namespace {
 
-// FreeBSD/Orbis syscall numbers the GoldHEN SDK and plugins issue.
 constexpr u32 SysGoldHenSdk = 500;
 constexpr u32 SysPhyshmOpen = 629;
 constexpr u32 SysPhyshmUnlink = 630;
@@ -117,22 +116,29 @@ void CopyString(char (&dst)[N], std::string_view src) {
     dst[len] = '\0';
 }
 
-void FillProcInfo(ProcInfo* info) {
-    std::memset(info, 0, sizeof(*info));
+// Built once when the filter is installed: the SIGSYS handler must not allocate or take locks.
+ProcInfo g_proc_info_template;
+
+void BuildProcInfoTemplate() {
+    ProcInfo& info = g_proc_info_template;
+    std::memset(&info, 0, sizeof(info));
     const std::string title_id = TitleId();
-    info->pid = getpid();
-    CopyString(info->name, "eboot.bin");
-    CopyString(info->path, "/app0/eboot.bin");
-    CopyString(info->titleid, title_id);
-    CopyString(info->contentid, "UP0000-" + title_id + "_00-0000000000000000");
+    CopyString(info.name, "eboot.bin");
+    CopyString(info.path, "/app0/eboot.bin");
+    CopyString(info.titleid, title_id);
+    CopyString(info.contentid, "UP0000-" + title_id + "_00-0000000000000000");
     const auto app_ver = Common::ElfInfo::Instance().AppVer();
-    CopyString(info->version, app_ver.size() == 5 ? app_ver : std::string_view{"01.00"});
+    CopyString(info.version, app_ver.size() == 5 ? app_ver : std::string_view{"01.00"});
+}
+
+void FillProcInfo(ProcInfo* info) {
+    *info = g_proc_info_template;
+    info->pid = getpid();
     if (auto* module = Common::Singleton<Core::Linker>::Instance()->GetModule(0)) {
         info->base_address = module->GetBaseAddress();
     }
 }
 
-// Returns {value, is_error}.
 std::pair<u64, bool> HandleSdkCmd(u64 cmd, void* data) {
     switch (cmd) {
     case SdkCmd::Version:
@@ -187,6 +193,7 @@ std::pair<u64, bool> HandleSdkCmd(u64 cmd, void* data) {
 } // Anonymous namespace
 
 void InstallSyscallFilter() {
+    BuildProcInfoTemplate();
     // Everything except guest-issued GoldHEN/physhm syscalls is allowed. The guest calls
     // syscall 500 indirectly (rax = 0, number in rdi), so match both forms.
     constexpr u32 ip_hi = offsetof(seccomp_data, instruction_pointer) + 4;

@@ -41,10 +41,14 @@ const void* PS4_SYSV_ABI internal_memchr(const void* s, int c, size_t n) {
     return std::memchr(s, c, n);
 }
 
-// Host heap: guest code shares the process address space. There is no HLE free yet, so this
-// only covers modules that never free (GoldHEN plugins allocate a few long-lived buffers).
+// Host heap: guest code shares the process address space. malloc and free must stay a pair,
+// since pointers from one allocator cannot be freed by the other.
 void* PS4_SYSV_ABI internal_malloc(size_t size) {
     return std::malloc(size);
+}
+
+void PS4_SYSV_ABI internal_free(void* ptr) {
+    std::free(ptr);
 }
 
 static u64 g_mspace_atomic_id_mask = 0;
@@ -73,6 +77,7 @@ void RegisterlibSceLibcInternalMemory(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("DfivPArhucg", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memcmp);
     LIB_FUNCTION("8u8lPzUEq+U", "libSceLibcInternal", 1, "libSceLibcInternal", internal_memchr);
     LIB_FUNCTION("gQX+4GDQjpM", "libSceLibcInternal", 1, "libSceLibcInternal", internal_malloc);
+    LIB_FUNCTION("tIhsqj0qsFE", "libSceLibcInternal", 1, "libSceLibcInternal", internal_free);
 
     LIB_FUNCTION("NWtTN10cJzE", "libSceLibcInternalExt", 1, "libSceLibcInternal",
                  sceLibcHeapGetTraceInfo);
