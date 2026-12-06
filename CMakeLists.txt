@@ -1163,6 +1163,7 @@ set(VIDEO_CORE src/video_core/amdgpu/cb_db_extent.h
                src/video_core/amdgpu/regs.cpp
                src/video_core/amdgpu/regs.h
                src/video_core/amdgpu/regs_primitive.h
+               src/video_core/amdgpu/regs_shader.cpp
                src/video_core/amdgpu/regs_shader.h
                src/video_core/amdgpu/regs_texture.h
                src/video_core/amdgpu/regs_vertex.h

@@ -20,7 +20,42 @@ static void LowerCmpClass(IR::Block& block, IR::Inst& inst) {
         inst.ReplaceUsesWithAndRemove(
             ir.LogicalNot(ir.LogicalOr(ir.FPIsNan(value), ir.FPIsInf(value))));
     } else {
-        UNREACHABLE();
+        // Any other class combination: test the IEEE-754 bit pattern directly.
+        IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
+        const IR::U32 bits = ir.BitCast<IR::U32>(IR::F32{inst.Arg(0)});
+        const IR::U32 exp =
+            ir.BitwiseAnd(ir.ShiftRightLogical(bits, ir.Imm32(23U)), ir.Imm32(0xFFU));
+        const IR::U32 mant = ir.BitwiseAnd(bits, ir.Imm32(0x7FFFFFU));
+        const IR::U1 neg = ir.INotEqual(ir.ShiftRightLogical(bits, ir.Imm32(31U)), ir.Imm32(0U));
+        const IR::U1 exp_max = ir.IEqual(exp, ir.Imm32(0xFFU));
+        const IR::U1 exp_zero = ir.IEqual(exp, ir.Imm32(0U));
+        const IR::U1 mant_zero = ir.IEqual(mant, ir.Imm32(0U));
+        const IR::U1 quiet = ir.INotEqual(ir.BitwiseAnd(mant, ir.Imm32(0x400000U)), ir.Imm32(0U));
+        const IR::U1 nan = ir.LogicalAnd(exp_max, ir.LogicalNot(mant_zero));
+        const IR::U1 inf = ir.LogicalAnd(exp_max, mant_zero);
+        const IR::U1 zero = ir.LogicalAnd(exp_zero, mant_zero);
+        const IR::U1 denorm = ir.LogicalAnd(exp_zero, ir.LogicalNot(mant_zero));
+        const IR::U1 normal = ir.LogicalNot(ir.LogicalOr(exp_zero, exp_max));
+        const IR::U1 pos = ir.LogicalNot(neg);
+        const std::pair<IR::FloatClassFunc, IR::U1> classes[] = {
+            {IR::FloatClassFunc::SignalingNan, ir.LogicalAnd(nan, ir.LogicalNot(quiet))},
+            {IR::FloatClassFunc::QuietNan, ir.LogicalAnd(nan, quiet)},
+            {IR::FloatClassFunc::NegativeInfinity, ir.LogicalAnd(inf, neg)},
+            {IR::FloatClassFunc::NegativeNormal, ir.LogicalAnd(normal, neg)},
+            {IR::FloatClassFunc::NegativeDenorm, ir.LogicalAnd(denorm, neg)},
+            {IR::FloatClassFunc::NegativeZero, ir.LogicalAnd(zero, neg)},
+            {IR::FloatClassFunc::PositiveZero, ir.LogicalAnd(zero, pos)},
+            {IR::FloatClassFunc::PositiveDenorm, ir.LogicalAnd(denorm, pos)},
+            {IR::FloatClassFunc::PositiveNormal, ir.LogicalAnd(normal, pos)},
+            {IR::FloatClassFunc::PositiveInfinity, ir.LogicalAnd(inf, pos)},
+        };
+        IR::U1 result = ir.Imm1(false);
+        for (const auto& [flag, test] : classes) {
+            if ((class_mask & flag) == flag) {
+                result = ir.LogicalOr(result, test);
+            }
+        }
+        inst.ReplaceUsesWithAndRemove(result);
     }
 }
 
