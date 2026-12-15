@@ -7,10 +7,10 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <strings.h>
 
 #ifndef _WIN32
 #include <dirent.h>
+#include <strings.h>
 #endif
 
 #include "common/logging/log.h"
@@ -37,7 +37,11 @@ size_t PS4_SYSV_ABI internal_strnlen(const char* str, size_t maxlen) {
 }
 
 s32 PS4_SYSV_ABI internal_strcasecmp(const char* a, const char* b) {
+#ifdef _WIN32
+    return _stricmp(a, b);
+#else
     return strcasecmp(a, b);
+#endif
 }
 
 size_t PS4_SYSV_ABI internal_strcspn(const char* str, const char* reject) {
@@ -61,7 +65,7 @@ double PS4_SYSV_ABI internal_strtod(const char* str, char** end) {
 }
 
 u64 PS4_SYSV_ABI internal_strtoul(const char* str, char** end, s32 base) {
-    return std::strtoul(str, end, base);
+    return std::strtoull(str, end, base);
 }
 
 void* PS4_SYSV_ABI internal_calloc(size_t n, size_t size) {
@@ -105,7 +109,11 @@ s64 PS4_SYSV_ABI internal_time(s64* out) {
 void* PS4_SYSV_ABI internal_localtime(const s64* t) {
     static thread_local std::tm result;
     const std::time_t tt = static_cast<std::time_t>(*t);
+#ifdef _WIN32
+    return localtime_s(&result, &tt) == 0 ? &result : nullptr;
+#else
     return localtime_r(&tt, &result);
+#endif
 }
 
 u64 PS4_SYSV_ABI internal_strftime(char* buf, size_t max, const char* fmt, const void* tm) {

@@ -147,8 +147,8 @@ s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* arg
 s32 PS4_SYSV_ABI sceKernelDlsym(s32 handle, const char* symbol, void** addrp) {
     if (Core::GoldHen::IsEnabled() && Core::GoldHen::IsVirtualModule(handle)) {
         *addrp = Core::GoldHen::VirtualModuleDlsym(handle, symbol);
-        LOG_DEBUG(Lib_Kernel, "virtual handle = {}, symbol = '{}', resolved = {}", handle, symbol,
-                  fmt::ptr(*addrp));
+        LOG_DEBUG(Lib_Kernel, "virtual handle = {}, symbol = '{}', resolved = {}", handle,
+                  symbol ? symbol : "null", fmt::ptr(*addrp));
         return *addrp ? ORBIS_OK : ORBIS_KERNEL_ERROR_ESRCH;
     }
     auto* linker = Common::Singleton<Core::Linker>::Instance();
