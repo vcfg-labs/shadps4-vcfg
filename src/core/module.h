@@ -136,6 +136,9 @@ struct DynamicModuleInfo {
     std::string filename;
 };
 
+// Symbol name to its NID string.
+std::string StringToNid(std::string_view symbol);
+
 using ModuleFunc = int (*)(size_t, const void*);
 class MemoryManager;
 

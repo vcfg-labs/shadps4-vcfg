@@ -5,6 +5,7 @@
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/goldhen_shim.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
@@ -144,6 +145,12 @@ s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* arg
 }
 
 s32 PS4_SYSV_ABI sceKernelDlsym(s32 handle, const char* symbol, void** addrp) {
+    if (Core::GoldHen::IsEnabled() && Core::GoldHen::IsVirtualModule(handle)) {
+        *addrp = Core::GoldHen::VirtualModuleDlsym(handle, symbol);
+        LOG_DEBUG(Lib_Kernel, "virtual handle = {}, symbol = '{}', resolved = {}", handle, symbol,
+                  fmt::ptr(*addrp));
+        return *addrp ? ORBIS_OK : ORBIS_KERNEL_ERROR_ESRCH;
+    }
     auto* linker = Common::Singleton<Core::Linker>::Instance();
     auto* module = linker->GetModule(handle);
     if (module == nullptr) {
@@ -225,12 +232,18 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo(s32 handle, Core::OrbisKernelModuleInfo*
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
+    if (Core::GoldHen::IsEnabled() && Core::GoldHen::GetVirtualModuleInfo(handle, info)) {
+        return ORBIS_OK;
+    }
     auto* linker = Common::Singleton<Core::Linker>::Instance();
     auto* module = linker->GetModule(handle);
     if (module == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     *info = module->GetModuleInfo();
+    if (Core::GoldHen::IsEnabled()) {
+        Core::GoldHen::RenameMainModule(handle, info);
+    }
     return ORBIS_OK;
 }
 
@@ -242,6 +255,9 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo2(s32 handle, Core::OrbisKernelModuleInfo
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
+    if (Core::GoldHen::IsEnabled() && Core::GoldHen::GetVirtualModuleInfo(handle, info)) {
+        return ORBIS_OK;
+    }
     auto* linker = Common::Singleton<Core::Linker>::Instance();
     auto* module = linker->GetModule(handle);
     if (module == nullptr) {
@@ -251,6 +267,9 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfo2(s32 handle, Core::OrbisKernelModuleInfo
         return ORBIS_KERNEL_ERROR_EPERM;
     }
     *info = module->GetModuleInfo();
+    if (Core::GoldHen::IsEnabled()) {
+        Core::GoldHen::RenameMainModule(handle, info);
+    }
     return ORBIS_OK;
 }
 
@@ -268,6 +287,9 @@ s32 PS4_SYSV_ABI sceKernelGetModuleInfoInternal(s32 handle, Core::OrbisKernelMod
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     *info = module->GetModuleInfoEx();
+    if (Core::GoldHen::IsEnabled()) {
+        Core::GoldHen::RenameMainModule(handle, info);
+    }
     return ORBIS_OK;
 }
 
@@ -287,6 +309,15 @@ s32 PS4_SYSV_ABI sceKernelGetModuleList(s32* handles, u64 num_array, u64* out_co
 
     if (count == num_array && module != nullptr) {
         return ORBIS_KERNEL_ERROR_ENOMEM;
+    }
+
+    if (Core::GoldHen::IsEnabled()) {
+        for (const s32 virtual_handle : Core::GoldHen::VirtualModuleHandles()) {
+            if (count >= num_array) {
+                return ORBIS_KERNEL_ERROR_ENOMEM;
+            }
+            handles[count++] = virtual_handle;
+        }
     }
 
     *out_count = count;
@@ -312,6 +343,15 @@ s32 PS4_SYSV_ABI sceKernelGetModuleList2(s32* handles, u64 num_array, u64* out_c
 
     if (index == num_array && module != nullptr) {
         return ORBIS_KERNEL_ERROR_ENOMEM;
+    }
+
+    if (Core::GoldHen::IsEnabled()) {
+        for (const s32 virtual_handle : Core::GoldHen::VirtualModuleHandles()) {
+            if (index >= num_array) {
+                return ORBIS_KERNEL_ERROR_ENOMEM;
+            }
+            handles[index++] = virtual_handle;
+        }
     }
 
     *out_count = index;

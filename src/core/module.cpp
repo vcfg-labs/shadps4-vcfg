@@ -60,7 +60,7 @@ static std::string EncodeId(u64 nVal) {
     return enc;
 }
 
-static std::string StringToNid(std::string_view symbol) {
+std::string StringToNid(std::string_view symbol) {
     static constexpr std::array<u8, 16> Salt = {0x51, 0x8D, 0x64, 0xA6, 0x35, 0xDE, 0xD8, 0xC1,
                                                 0xE6, 0xB0, 0x39, 0xB1, 0xC3, 0xE5, 0x52, 0x30};
     std::vector<u8> input(symbol.size() + Salt.size());

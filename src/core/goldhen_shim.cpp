@@ -8,6 +8,7 @@
 #include <regex>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
@@ -15,6 +16,7 @@
 #include "core/file_sys/devices/physhm_device.h"
 #include "core/file_sys/fs.h"
 #include "core/goldhen_shim.h"
+#include "core/hle_thunks.h"
 #include "core/linker.h"
 #include "core/physhm.h"
 
@@ -38,6 +40,97 @@ bool IsEnabled() {
         return env && std::strcmp(env, "1") == 0;
     }();
     return enabled;
+}
+
+namespace {
+
+struct VirtualModule {
+    const char* name;           // as a console module list names it
+    const char* library_prefix; // HLE library names that belong to it
+    const char* library_prefix2;
+};
+
+constexpr VirtualModule VirtualModules[] = {
+    {"libkernel.sprx", "libkernel", "libScePosix"},
+    {"libSceLibcInternal.sprx", "libSceLibcInternal", "libc"},
+    {"libSceVideoOut.sprx", "libSceVideoOut", nullptr},
+    {"libSceGnmDriver.sprx", "libSceGnmDriver", nullptr},
+    {"libScePad.sprx", "libScePad", nullptr},
+    {"libSceUserService.sprx", "libSceUserService", nullptr},
+};
+constexpr size_t VirtualModuleCount = std::size(VirtualModules);
+
+bool HasLoadedModule(std::string_view name) {
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    for (s32 i = 0; auto* module = linker->GetModule(i); i++) {
+        if (std::string_view{module->info.name.data()} == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // Anonymous namespace
+
+std::vector<s32> VirtualModuleHandles() {
+    std::vector<s32> handles;
+    for (size_t i = 0; i < VirtualModuleCount; i++) {
+        if (!HasLoadedModule(VirtualModules[i].name)) {
+            handles.push_back(VirtualModuleBase + static_cast<s32>(i));
+        }
+    }
+    return handles;
+}
+
+bool IsVirtualModule(s32 handle) {
+    return handle >= VirtualModuleBase &&
+           handle < VirtualModuleBase + static_cast<s32>(VirtualModuleCount);
+}
+
+bool GetVirtualModuleInfo(s32 handle, OrbisKernelModuleInfo* info) {
+    if (!IsVirtualModule(handle)) {
+        return false;
+    }
+    const auto& vm = VirtualModules[handle - VirtualModuleBase];
+    *info = OrbisKernelModuleInfo{};
+    std::strncpy(info->name.data(), vm.name, info->name.size() - 1);
+    info->num_segments = 0;
+    return true;
+}
+
+void* VirtualModuleDlsym(s32 handle, const char* symbol) {
+    if (!IsVirtualModule(handle) || !symbol) {
+        return nullptr;
+    }
+    const auto& vm = VirtualModules[handle - VirtualModuleBase];
+    const std::string nid = StringToNid(symbol);
+    auto* linker = Common::Singleton<Core::Linker>::Instance();
+    for (const auto& record : linker->GetHLESymbols().GetSymbols()) {
+        const auto& s = record.symbol;
+        if (s.type != Loader::SymbolType::Function || (s.name != nid && s.name != symbol)) {
+            continue;
+        }
+        if (!s.library.starts_with(vm.library_prefix) &&
+            !(vm.library_prefix2 && s.library.starts_with(vm.library_prefix2))) {
+            continue;
+        }
+        return reinterpret_cast<void*>(HleThunks::Get(record.virtual_address));
+    }
+    return nullptr;
+}
+
+void RenameMainModule(s32 handle, OrbisKernelModuleInfo* info) {
+    if (handle == 0) {
+        info->name.fill('\0');
+        std::strcpy(info->name.data(), "eboot.bin");
+    }
+}
+
+void RenameMainModule(s32 handle, OrbisKernelModuleInfoEx* info) {
+    if (handle == 0) {
+        info->name.fill('\0');
+        std::strcpy(info->name.data(), "eboot.bin");
+    }
 }
 
 #ifdef __linux__

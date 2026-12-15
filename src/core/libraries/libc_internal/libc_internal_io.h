@@ -81,6 +81,7 @@ s32 PS4_SYSV_ABI internal_snprintf(char* s, u64 n, VA_ARGS);
 void PS4_SYSV_ABI internal__Lockfilelock(OrbisFILE* file);
 void PS4_SYSV_ABI internal__Unlockfilelock(OrbisFILE* file);
 OrbisFILE* PS4_SYSV_ABI internal__Fofind();
+u64 PS4_SYSV_ABI internal_fwrite(const void* ptr, u64 size, u64 nmemb, OrbisFILE* file);
 OrbisFILE* PS4_SYSV_ABI internal__Foprep(const char* path, const char* mode, OrbisFILE* file,
                                          s32 fd, s32 flag1, s32 flag2);
 s32 PS4_SYSV_ABI internal__Fopen(const char* path, u16 mode, bool flag);
