@@ -1,10 +1,13 @@
 #!/bin/bash
 # Run the fork's shadps4 under Xvfb in the image; all inputs mounted read-only.
 #   run.sh (--elf <eboot/elf> | --game <dir with eboot.bin>) --title CUSAxxxxx [--prx <plugin.prx>]...
-#          [--seconds N] [--out <dir>] [--image <tag>] [--no-goldhen] [--gpu] [--netpool [MB]]
+#          [--seconds N] [--out <dir>] [--image <tag>] [--no-goldhen] [--gpu] [--window] [--netpool [MB]]
 # --gpu: use the host AMD GPU through /dev/dri with Mesa RADV only (forces radeon_icd.json; not for NVIDIA/Intel) instead of llvmpipe (default). RADV's X11 WSI needs DRI3,
 # which Xvfb lacks (no present queue, the emulator then dies with "XIO: fatal IO error ... :99"), so the software
 # WSI path is forced with MESA_VK_WSI_DEBUG=sw.
+# --window: no Xvfb; the emulator window opens on the host X server ($DISPLAY, default :0) through
+# /tmp/.X11-unix and $XAUTHORITY (default ~/.Xauthority). With --gpu the host server has DRI3, so the
+# software WSI path is not forced.
 # Each --prx is deployed as custom_modules/<title>/NN-<name>.prx (10, 20, ... in argument order), and
 # SHADPS4_GOLDHEN=1 + SHADPS4_GOLDHEN_TITLE_ID=<title> are set (unless --no-goldhen).
 # --netpool [MB]: the fork's built-in physhm creator makes a pool of MB (4/8/16/24/32, default 32) for the
@@ -13,13 +16,13 @@
 # Output default: ~/.cache/vcfg-l2-fork/runs/<title>-<time>. Logs are copied to <out>/<title>/.
 set -euo pipefail
 CACHE=${VCFG_L2_CACHE:-$HOME/.cache/vcfg-l2-fork}
-IMAGE=vcfg-l2-fork:latest; SECS=60; OUT=""; ELF=""; PRX=(); TITLE=""; GAME=""; GOLDHEN=1; GPU=0; NETPOOL=""
+IMAGE=vcfg-l2-fork:latest; SECS=60; OUT=""; ELF=""; PRX=(); TITLE=""; GAME=""; GOLDHEN=1; GPU=0; WINDOW=0; NETPOOL=""
 read -r -a LIMITS <<< "${DOCKER_LIMITS:---cpus=2 --memory=4g --memory-swap=4g}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --elf) ELF=$2; shift 2;; --prx) PRX+=("$2"); shift 2;; --title) TITLE=$2; shift 2;;
     --seconds) SECS=$2; shift 2;; --out) OUT=$2; shift 2;; --game) GAME=$2; shift 2;; --image) IMAGE=$2; shift 2;;
-    --no-goldhen) GOLDHEN=0; shift;; --gpu) GPU=1; shift;;
+    --no-goldhen) GOLDHEN=0; shift;; --gpu) GPU=1; shift;; --window) WINDOW=1; shift;;
     --netpool) if [[ "${2:-}" =~ ^[0-9]+$ ]]; then NETPOOL=$2; shift 2; else NETPOOL=32; shift; fi;;
     *) echo "unknown argument $1"; exit 2;;
   esac
@@ -58,15 +61,23 @@ ENVS=()
 GPUARGS=()
 if [ "$GPU" = 1 ]; then
   [ -d /dev/dri ] || { echo "--gpu: no /dev/dri on this host"; exit 2; }
-  GPUARGS=(--device /dev/dri -e MESA_VK_WSI_DEBUG=sw
-           -e VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json -e VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json)
+  GPUARGS=(--device /dev/dri -e VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json -e VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json)
+  [ "$WINDOW" = 1 ] || GPUARGS+=(-e MESA_VK_WSI_DEBUG=sw)
   for g in $(stat -c %g /dev/dri/card* /dev/dri/renderD* 2>/dev/null | sort -u); do GPUARGS+=(--group-add "$g"); done
 fi
-echo "run $TITLE: target=${GAME:-$ELF} prx=[${PRX[*]}] goldhen=$GOLDHEN gpu=$GPU netpool=${NETPOOL:-off} out=$OUT (${SECS}s)"
+ENTRY=(--entrypoint with-xvfb "$IMAGE" timeout)
+if [ "$WINDOW" = 1 ]; then
+  XDISP=${DISPLAY:-:0}; XAUTH=${XAUTHORITY:-$HOME/.Xauthority}
+  [ -S "/tmp/.X11-unix/X${XDISP#*:}" ] || { echo "--window: no X socket for $XDISP"; exit 2; }
+  [ -f "$XAUTH" ] || { echo "--window: missing Xauthority $XAUTH"; exit 2; }
+  MOUNTS+=(-v /tmp/.X11-unix:/tmp/.X11-unix:ro -v "$XAUTH:/tmp/.Xauthority:ro")
+  ENVS+=(-e "DISPLAY=$XDISP" -e XAUTHORITY=/tmp/.Xauthority)
+  ENTRY=(--hostname "$(hostname)" --entrypoint timeout "$IMAGE")
+fi
+echo "run $TITLE: target=${GAME:-$ELF} prx=[${PRX[*]}] goldhen=$GOLDHEN gpu=$GPU window=$WINDOW netpool=${NETPOOL:-off} out=$OUT (${SECS}s)"
 set +e
 docker run --rm --init "${LIMITS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "${ENVS[@]}" "${GPUARGS[@]}" -w /work "${MOUNTS[@]}" \
-  --entrypoint with-xvfb "$IMAGE" \
-  timeout --signal=INT --kill-after=15 "$SECS" /opt/shadps4/shadps4 -g "$TARGET"
+  "${ENTRY[@]}" --signal=INT --kill-after=15 "$SECS" /opt/shadps4/shadps4 -g "$TARGET"
 RC=$?
 set -e
 echo "emulator exit $RC (124 = stopped by --seconds timeout)"
