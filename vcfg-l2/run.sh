@@ -78,8 +78,9 @@ if [ "$WINDOW" = 1 ]; then
   ENTRY=(--hostname "$(hostname)" --entrypoint timeout "$IMAGE")
 fi
 echo "run $TITLE: target=${GAME:-$ELF} prx=[${PRX[*]}] goldhen=$GOLDHEN gpu=$GPU window=$WINDOW netpool=${NETPOOL:-off} out=$OUT (${SECS}s)"
+# No core dumps: the emulator maps so much memory that one dump can fill the disk and outlast --kill-after.
 set +e
-docker run --rm --init "${LIMITS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "${ENVS[@]}" "${GPUARGS[@]}" -w /work "${MOUNTS[@]}" \
+docker run --rm --init --ulimit core=0 "${LIMITS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "${ENVS[@]}" "${GPUARGS[@]}" -w /work "${MOUNTS[@]}" \
   "${ENTRY[@]}" --signal=INT --kill-after=15 "$SECS" /opt/shadps4/shadps4 -g "$TARGET"
 RC=$?
 set -e
