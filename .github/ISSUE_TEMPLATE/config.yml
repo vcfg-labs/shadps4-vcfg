@@ -3,7 +3,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Questions and help (Discord)
-    url: https://discord.gg/ARjeXpZAk
+    url: https://discord.gg/bVuF8YxXMT
     about: Quick questions about this fork and VCFG.
   - name: Problems with the VCFG plugin
     url: https://github.com/vcfg-labs/vcfg/issues

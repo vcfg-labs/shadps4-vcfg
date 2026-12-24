@@ -13,7 +13,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 [![Latest release](https://img.shields.io/github/v/release/vcfg-labs/shadps4-vcfg)](https://github.com/vcfg-labs/shadps4-vcfg/releases/latest)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
 [![Based on shadPS4 v.0.21.0](https://img.shields.io/badge/based%20on-shadPS4%20v.0.21.0-6f42c1)](https://github.com/shadps4-emu/shadPS4/releases/tag/v.0.21.0)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/ARjeXpZAk)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/bVuF8YxXMT)
 
 [Why](#why-this-exists) ·
 [What it caught](#what-it-caught-for-us) ·
@@ -183,7 +183,7 @@ Put plugins in `custom_modules/<title>/` in the emulator's user folder: `user/` 
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). For questions, join the [VCFG Discord](https://discord.gg/ARjeXpZAk).
+See [CONTRIBUTING.md](CONTRIBUTING.md). For questions, join the [VCFG Discord](https://discord.gg/bVuF8YxXMT).
 
 ## License and credits
 
