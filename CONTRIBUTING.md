@@ -1,9 +1,52 @@
 <!--
 SPDX-FileCopyrightText: 2024 shadPS4 Emulator Project
+SPDX-FileCopyrightText: 2026 VCFG contributors
 SPDX-License-Identifier: GPL-2.0-or-later
 -->
 
+# Contributing
+
+Thank you for helping. This fork exists to run GoldHEN plugins, mainly [VCFG](https://github.com/vcfg-labs/vcfg), in shadPS4.
+
+## Where to send a change
+
+| Change | Where |
+|---|---|
+| GoldHEN support, `vcfg-l2/` scripts, emulator fixes a plugin needs | Here |
+| General emulator fixes and features | [Upstream shadPS4](https://github.com/shadps4-emu/shadPS4). Read their contribution rules first. |
+| The VCFG plugin or app | [vcfg-labs/vcfg](https://github.com/vcfg-labs/vcfg) |
+
+## Report a problem
+
+Open an issue with:
+
+- the commit you built (`git rev-parse HEAD`);
+- the full `run.sh` command;
+- the title ID and the plugin version;
+- the log from the output folder;
+- for `--gpu` runs, your GPU and Mesa version.
+
+Check the same game without plugins (`--no-goldhen` and no `--prx`). Tell us if the problem is still there.
+Remove personal data, such as user names in paths, from logs.
+
+## Send a pull request
+
+1. Fork the repository and create a branch from `main`.
+2. Keep the change small and about one thing. Do not reformat code you did not change: it makes upstream updates harder.
+3. Build it with `./vcfg-l2/build.sh` and run at least one title with `./vcfg-l2/run.sh`.
+4. In the pull request, say what changed, why, and what you tested.
+
+## Rules
+
+- **No copyrighted files.** Never add games, firmware, keys, decrypted binaries or code from leaked SDKs, in commits or in issues.
+- **No hacks for one game or one shader.** Fix the emulated behavior.
+- **Off by default.** Code that exists only for GoldHEN plugins must do nothing unless `SHADPS4_GOLDHEN=1`.
+- **Say when you used AI.** Tell us in the pull request what it was used for. You must understand and be able to explain every line.
+- **License.** Your contribution is licensed under GPL-2.0-or-later. New files need an SPDX header. Do not copy code from this repository into the MIT-licensed VCFG repository.
+
 # Style guidelines
+
+The code style is the same as in upstream shadPS4. Format C++ files with `clang-format`; the settings are in `src/.clang-format`.
 
 ## General Rules
 
@@ -13,11 +56,6 @@ SPDX-License-Identifier: GPL-2.0-or-later
 * Use namespaces often
 * Avoid the use of C-style casts and instead prefer C++-style static_cast and reinterpret_cast. Try to avoid using dynamic_cast. Never use const_cast except for when dealing with external const-incorrect APIs.
 
-## A.I. Rules
-
-* AI use should always be disclosed and described. If a user is found to have used AI without disclosure, they may be banned from making further PRs.
-* Descriptions and comments should never be written by AI, everything needs to be human written, so it is human readable.
-* Any AI-generated code that you wish to keep in the PR needs to be pre-reviewed and polished. The user needs to be able to logically explain their decisions, including those of any AI they use, regardless of the code's functionality.
 ## Naming Rules
 
 * Functions: `PascalCase`

@@ -1,10 +1,13 @@
-# SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+# SPDX-FileCopyrightText: 2026 VCFG contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Discord
-    url: https://discord.gg/bFJxfftGW6
-    about: Get direct support and hang out with us
-  - name: Wiki
-    url: https://github.com/shadps4-emu/shadPS4/wiki
-    about: Information, guides, etc.
+  - name: Questions and help (Discord)
+    url: https://discord.gg/ARjeXpZAk
+    about: Quick questions about this fork and VCFG.
+  - name: Problems with the VCFG plugin
+    url: https://github.com/vcfg-labs/vcfg/issues
+    about: Report plugin problems on a console there.
+  - name: Upstream shadPS4
+    url: https://github.com/shadps4-emu/shadPS4
+    about: The original emulator. Do not report problems with this fork there.

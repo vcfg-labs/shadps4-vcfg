@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 VCFG contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 # Build the fork (bind-mounted, not cloned) in a limited container, then build the runtime image.
 #   build.sh [--smoke-only]
 # Env: VCFG_L2_CACHE (default ~/.cache/vcfg-l2-fork), L2_JOBS (default 2), DOCKER_LIMITS.

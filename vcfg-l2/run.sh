@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 VCFG contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 # Run the fork's shadps4 under Xvfb in the image; all inputs mounted read-only.
 #   run.sh (--elf <eboot/elf> | --game <dir with eboot.bin>) --title CUSAxxxxx [--prx <plugin.prx>]...
 #          [--seconds N] [--out <dir>] [--image <tag>] [--no-goldhen] [--gpu] [--window] [--netpool [MB]]

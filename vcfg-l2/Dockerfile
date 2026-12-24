@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 VCFG contributors
+# SPDX-License-Identifier: GPL-2.0-or-later AND MIT
+
 # Local build/runtime image for this shadPS4 fork (GPL-2.0-or-later).
 # Adapted from the MIT-licensed vcfg pipeline L2 Dockerfile.
 #   stage deps     compilers and -dev packages (source is bind-mounted by build.sh, nothing copied in)
