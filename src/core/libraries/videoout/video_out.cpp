@@ -67,8 +67,7 @@ s32 PS4_SYSV_ABI sceVideoOutAddFlipEvent(Kernel::OrbisKernelEqueue eq, s32 handl
 
 // Mode-change events never fire here (the output mode is fixed), so the registration is accepted
 // and ignored.
-s32 PS4_SYSV_ABI sceVideoOutAddSetModeEvent(Kernel::OrbisKernelEqueue eq, s32 handle,
-                                            void* udata) {
+s32 PS4_SYSV_ABI sceVideoOutAddSetModeEvent(Kernel::OrbisKernelEqueue eq, s32 handle, void* udata) {
     LOG_INFO(Lib_VideoOut, "(STUBBED) handle = {}", handle);
     if (driver->GetPort(handle) == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
@@ -483,8 +482,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("U46NwOiJpys", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutSubmitFlip);
     LIB_FUNCTION("w3BY+tAEiQY", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutRegisterBuffers);
     LIB_FUNCTION("HXzjK9yI30k", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutAddFlipEvent);
-    LIB_FUNCTION("AjtlFa2HRws", "libSceVideoOut", 1, "libSceVideoOut",
-                 sceVideoOutAddSetModeEvent);
+    LIB_FUNCTION("AjtlFa2HRws", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutAddSetModeEvent);
     LIB_FUNCTION("Xru92wHJRmg", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutAddVblankEvent);
     LIB_FUNCTION("CBiu4mCE1DA", "libSceVideoOut", 1, "libSceVideoOut", sceVideoOutSetFlipRate);
     LIB_FUNCTION("i6-sR91Wt-4", "libSceVideoOut", 1, "libSceVideoOut",

@@ -172,9 +172,10 @@ void Module::LoadModuleToMemory(u32& max_tls_index) {
         if (info.num_segments < 4) {
             auto& segment = info.segments[info.num_segments++];
             segment.address = segment_vaddr;
-            // The guest API reports CPU protection bits (R=1, W=2, X=4), not ELF p_flags (X=1, W=2, R=4).
-            segment.prot = ((phdr.p_flags & PF_READ) ? 1 : 0) | ((phdr.p_flags & PF_WRITE) ? 2 : 0) |
-                           ((phdr.p_flags & PF_EXEC) ? 4 : 0);
+            // The guest API reports CPU protection bits (R=1, W=2, X=4), not ELF p_flags (X=1, W=2,
+            // R=4).
+            segment.prot = ((phdr.p_flags & PF_READ) ? 1 : 0) |
+                           ((phdr.p_flags & PF_WRITE) ? 2 : 0) | ((phdr.p_flags & PF_EXEC) ? 4 : 0);
             segment.size = segment_size;
         } else {
             LOG_ERROR(Core_Linker, "Attempting to add too many segments!");

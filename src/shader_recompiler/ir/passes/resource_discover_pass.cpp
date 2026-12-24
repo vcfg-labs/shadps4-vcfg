@@ -19,9 +19,8 @@ static bool IsSharpSource(const IR::Inst* inst) {
 }
 
 static bool IsUndefOpcode(IR::Opcode op) {
-    return op == IR::Opcode::UndefU32 || op == IR::Opcode::UndefU1 ||
-           op == IR::Opcode::UndefU8 || op == IR::Opcode::UndefU16 ||
-           op == IR::Opcode::UndefF32 || op == IR::Opcode::UndefU64;
+    return op == IR::Opcode::UndefU32 || op == IR::Opcode::UndefU1 || op == IR::Opcode::UndefU8 ||
+           op == IR::Opcode::UndefU16 || op == IR::Opcode::UndefF32 || op == IR::Opcode::UndefU64;
 }
 
 // Collects the distinct non-undefined values a Phi can produce. Returns false if there is more
@@ -388,8 +387,7 @@ static bool MatchSelectedSharpDword(const IR::Value& dword, IR::Value& cond, IR:
         return true;
     };
     cond = select->Arg(0);
-    return unwrap(select->Arg(1), a) && unwrap(select->Arg(2), b) && is_valid(a) &&
-           is_valid(b);
+    return unwrap(select->Arg(1), a) && unwrap(select->Arg(2), b) && is_valid(a) && is_valid(b);
 }
 
 void DiscoverBufferSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList& resources);

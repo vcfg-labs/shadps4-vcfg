@@ -161,11 +161,11 @@ void StartCreator() {
     const int pid = 0;
 #endif
     WriteMarker(dir / "physhm-d.cbeat", "beat 1\n");
-    WriteMarker(dir / "physhm-d.ready",
-                fmt::format("vcfg-phd 1\nname {}\nsize {}\npid {}\nmode keep\n", PoolName, size,
-                            pid));
-    LOG_INFO(Core, "physhm creator: {} {} MB at phys {:#x}, ready file written in {}", PoolName,
-             mb, phys_base, dir.string());
+    WriteMarker(
+        dir / "physhm-d.ready",
+        fmt::format("vcfg-phd 1\nname {}\nsize {}\npid {}\nmode keep\n", PoolName, size, pid));
+    LOG_INFO(Core, "physhm creator: {} {} MB at phys {:#x}, ready file written in {}", PoolName, mb,
+             phys_base, dir.string());
     creator_thread = std::jthread(CreatorLoop, dir, size);
 }
 

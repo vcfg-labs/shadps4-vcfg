@@ -830,8 +830,8 @@ void FlattenExtendedUserdataPass(IR::Program& program) {
             continue;
         }
         ASSERT_MSG(IsReadConstSource(base->Arg(0)), "ReadConst base low not from constant memory");
-        // A 32-bit pointer from user data has a literal zero as its high dword (s_mov_b32 sN, 0), as in
-        // compute shaders injected by GoldHEN plugins whose buffers live below 4 GiB.
+        // A 32-bit pointer from user data has a literal zero as its high dword (s_mov_b32 sN, 0),
+        // as in compute shaders injected by GoldHEN plugins whose buffers live below 4 GiB.
         ASSERT_MSG(IsReadConstSource(base->Arg(1)) ||
                        (base->Arg(1).IsImmediate() && base->Arg(1).U32() == 0),
                    "ReadConst base high not from constant memory");
