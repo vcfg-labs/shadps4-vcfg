@@ -190,6 +190,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). For questions, join the [VCFG Discord](h
 [GPL-2.0-or-later](LICENSE), the same as shadPS4. Third-party parts keep their own licenses, listed in [LICENSES](LICENSES) and [REUSE.toml](REUSE.toml).
 VCFG itself is a separate project under the MIT license.
 
+**AI-generated code:** the changes in this fork, including the documentation, were written largely with AI tools. The shadPS4 code they are based on is not ours.
+
 Almost all of this code is the work of the [shadPS4 team and contributors](https://github.com/shadps4-emu/shadPS4/graphs/contributors). Please support [their project](https://github.com/shadps4-emu/shadPS4).
 
 "PlayStation" and "PS4" are trademarks of Sony Interactive Entertainment. This project is not affiliated with Sony.
