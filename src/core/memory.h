@@ -107,6 +107,14 @@ enum class VMAType : u32 {
     PhysShm = 10,
 };
 
+/// What VideoOut finds behind a display buffer.
+enum class ScanoutBacking : u32 {
+    Accepted,   ///< Direct memory, virtual and physical address equal modulo 64 KB
+    Refused,    ///< Part of the buffer is in a memory pool, shared memory or mixed memory types
+    Misaligned, ///< Direct memory, virtual and physical address differ modulo 64 KB
+    Unknown,    ///< No console measurement for this kind of backing
+};
+
 struct VirtualMemoryArea {
     VAddr base = 0;
     u64 size = 0;
@@ -309,6 +317,8 @@ public:
     void NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name);
 
     s32 GetMemoryPoolStats(::Libraries::Kernel::OrbisKernelMemoryPoolBlockStats* stats);
+
+    ScanoutBacking QueryScanoutBacking(VAddr addr, u64 size);
 
     void InvalidateMemory(VAddr addr, u64 size) const;
 
