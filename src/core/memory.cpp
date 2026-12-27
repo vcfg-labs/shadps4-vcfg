@@ -1537,6 +1537,55 @@ s32 MemoryManager::GetMemoryPoolStats(::Libraries::Kernel::OrbisKernelMemoryPool
     return ORBIS_OK;
 }
 
+ScanoutBacking MemoryManager::QueryScanoutBacking(VAddr addr, u64 size) {
+    constexpr u64 ScanoutPage = 64_KB;
+    std::shared_lock lk{mutex};
+    if (size == 0 || !IsValidMapping(addr, size)) {
+        return ScanoutBacking::Unknown;
+    }
+
+    const VAddr end = addr + size;
+    bool has_direct = false;
+    bool has_flexible = false;
+    bool has_other = false;
+    bool is_congruent = true;
+    for (auto it = FindVMA(addr); it != vma_map.end() && it->second.base < end; ++it) {
+        const auto& vma = it->second;
+        switch (vma.type) {
+        case VMAType::Pooled:
+        case VMAType::PhysShm:
+            return ScanoutBacking::Refused;
+        case VMAType::Flexible:
+            has_flexible = true;
+            break;
+        case VMAType::Direct:
+            has_direct = true;
+            for (const auto& [offset, area] : vma.phys_areas) {
+                const VAddr area_addr = vma.base + offset;
+                if (area_addr < end && area_addr + area.size > addr) {
+                    is_congruent &= (area_addr - area.base) % ScanoutPage == 0;
+                }
+            }
+            break;
+        default:
+            has_other = true;
+            break;
+        }
+    }
+
+    if (has_direct && has_flexible) {
+        return ScanoutBacking::Refused;
+    }
+    if (!has_direct || has_other) {
+        return ScanoutBacking::Unknown;
+    }
+    if (is_congruent) {
+        return ScanoutBacking::Accepted;
+    }
+    // Every refusal seen on a console had a 64 KB aligned virtual address.
+    return addr % ScanoutPage == 0 ? ScanoutBacking::Misaligned : ScanoutBacking::Unknown;
+}
+
 void MemoryManager::InvalidateMemory(const VAddr addr, const u64 size) const {
     if (rasterizer) {
         rasterizer->InvalidateMemory(addr, size);

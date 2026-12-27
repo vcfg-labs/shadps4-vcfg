@@ -9,6 +9,7 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
+#include "core/memory.h"
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -144,6 +145,30 @@ int VideoOutDriver::RegisterBuffers(VideoOutPort* port, s32 startIndex, void* co
         LOG_ERROR(Lib_VideoOut, "Invalid tilingMode = {}",
                   static_cast<u32>(attribute->tiling_mode));
         return ORBIS_VIDEO_OUT_ERROR_INVALID_TILING_MODE;
+    }
+
+    // The console refuses a display buffer by the memory behind it. Check this before any port
+    // state changes. The size is the smallest the picture can have, tiling may add to it.
+    const u64 buffer_size = u64{attribute->pitch_in_pixel} * attribute->height * sizeof(u32);
+    for (s32 i = 0; i < bufferNum; i++) {
+        const VAddr address = reinterpret_cast<VAddr>(addresses[i]);
+        switch (Core::Memory::Instance()->QueryScanoutBacking(address, buffer_size)) {
+        case Core::ScanoutBacking::Refused:
+            LOG_ERROR(Lib_VideoOut, "buffers[{}] = {:#x} is not wholly in direct memory",
+                      i + startIndex, address);
+            return ORBIS_VIDEO_OUT_ERROR_INVALID_MEMORY;
+        case Core::ScanoutBacking::Misaligned:
+            LOG_ERROR(Lib_VideoOut,
+                      "buffers[{}] = {:#x} differs from its physical address modulo 64 KB",
+                      i + startIndex, address);
+            return ORBIS_VIDEO_OUT_ERROR_MEMORY_INVALID_ALIGNMENT;
+        case Core::ScanoutBacking::Unknown:
+            LOG_WARNING(Lib_VideoOut, "buffers[{}] = {:#x} has a backing not measured on a console",
+                        i + startIndex, address);
+            break;
+        case Core::ScanoutBacking::Accepted:
+            break;
+        }
     }
 
     LOG_INFO(Lib_VideoOut,
